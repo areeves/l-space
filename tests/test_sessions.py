@@ -178,5 +178,6 @@ def test_purge_removes_only_sessions_that_can_never_work_again(store, alice):
 
 def test_purge_also_removes_a_busy_session_past_its_absolute_limit(store, alice):
     token = login(store, alice)
-    assert store.user_for_token(token, POLICY, T0 + timedelta(days=29))  # used 2 days before
+    for day in (6, 12, 18, 24, 29):
+        assert store.user_for_token(token, POLICY, T0 + timedelta(days=day))  # last use: day 29
     assert store.purge_sessions(POLICY, T0 + timedelta(days=31)) == 1  # ...but expired
