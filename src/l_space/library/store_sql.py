@@ -10,10 +10,11 @@ Connection scope is one store call or one transaction, never longer (decision D8
 SQLite pool holds a single connection, so a call that kept it would block every other request.
 """
 
+import hashlib
 import secrets
 from collections.abc import Iterable
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import (
     Connection,
@@ -23,6 +24,7 @@ from sqlalchemy import (
     and_,
     delete,
     exists,
+    false,
     func,
     insert,
     or_,
@@ -40,6 +42,8 @@ from l_space.library.models import Book
 from l_space.library.store import (
     ImportResult,
     LibraryStore,
+    NewSession,
+    SessionPolicy,
     UnknownUser,
     User,
     UserLibrary,
@@ -259,6 +263,17 @@ def update_book(conn: Connection, id_: int, book: Book, blob: str) -> None:
     _insert_children(conn, id_, index_rows(book))
 
 
+TOUCH_INTERVAL = timedelta(minutes=1)  # last_used_at is rewritten at most this often
+
+
+def _token_hash(token: str) -> str:
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
+def _utcnow() -> datetime:
+    return datetime.now(UTC)
+
+
 def _user(row) -> User:
     return User(
         id=row.id,
@@ -318,6 +333,87 @@ class SqlLibraryStore(LibraryStore):
             return conn.execute(
                 select(tables.users.c.password_hash).where(tables.users.c.id == user_id)
             ).scalar_one_or_none()
+
+    def create_session(
+        self, user_id: int, policy: SessionPolicy, now: datetime | None = None
+    ) -> NewSession:
+        now = now or _utcnow()
+        token = secrets.token_urlsafe(32)
+        values = {
+            "token_hash": _token_hash(token),
+            "user_id": user_id,
+            "created_at": now,
+            "expires_at": now + policy.lifetime,
+            "last_used_at": now,
+        }
+        try:
+            with self.engine.begin() as conn:
+                conn.execute(insert(tables.sessions).values(**values))
+        except IntegrityError as exc:  # the user does not exist (a token clash is not realistic)
+            raise UnknownUser(user_id) from exc
+        return NewSession(token=token, expires_at=values["expires_at"])
+
+    def user_for_token(
+        self, token: str, policy: SessionPolicy, now: datetime | None = None
+    ) -> User | None:
+        now = now or _utcnow()
+        s, u = tables.sessions, tables.users
+        with self.engine.begin() as conn:
+            row = conn.execute(
+                select(u, s.c.id.label("session_id"))
+                .join(s, s.c.user_id == u.c.id)
+                .where(
+                    s.c.token_hash == _token_hash(token),
+                    s.c.revoked_at.is_(None),
+                    s.c.expires_at > now,
+                    s.c.last_used_at > now - policy.idle,
+                    u.c.disabled == false(),
+                )
+            ).first()
+            if row is None:
+                return None
+            conn.execute(  # compared in SQL: SQLite hands datetimes back without a timezone
+                update(s)
+                .where(s.c.id == row.session_id, s.c.last_used_at <= now - TOUCH_INTERVAL)
+                .values(last_used_at=now)
+            )
+        return _user(row)
+
+    def revoke_session(self, token: str, now: datetime | None = None) -> bool:
+        s = tables.sessions
+        with self.engine.begin() as conn:
+            ended = conn.execute(
+                update(s)
+                .where(s.c.token_hash == _token_hash(token), s.c.revoked_at.is_(None))
+                .values(revoked_at=now or _utcnow())
+            )
+        return ended.rowcount > 0
+
+    def revoke_all_sessions(
+        self, user_id: int, *, except_token: str | None = None, now: datetime | None = None
+    ) -> int:
+        s = tables.sessions
+        where = [s.c.user_id == user_id, s.c.revoked_at.is_(None)]
+        if except_token is not None:
+            where.append(s.c.token_hash != _token_hash(except_token))
+        with self.engine.begin() as conn:
+            ended = conn.execute(update(s).where(*where).values(revoked_at=now or _utcnow()))
+        return ended.rowcount
+
+    def purge_sessions(self, policy: SessionPolicy, now: datetime | None = None) -> int:
+        now = now or _utcnow()
+        s = tables.sessions
+        with self.engine.begin() as conn:
+            gone = conn.execute(
+                delete(s).where(
+                    or_(
+                        s.c.revoked_at.is_not(None),
+                        s.c.expires_at <= now,
+                        s.c.last_used_at <= now - policy.idle,
+                    )
+                )
+            )
+        return gone.rowcount
 
     def default_owner(self) -> User:
         with self.engine.connect() as conn:

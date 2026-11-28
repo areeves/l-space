@@ -387,14 +387,17 @@ check on its new tests:
    `create-user NAME [--admin]` and `set-password NAME` prompt without echo, twice, and take no
    password argument. The migrated owner gets its first password with
    `l-space set-password owner`. No routes yet.
-2. [ ] `mu/2-2-sessions`: Alembic `0004`: `sessions` (`token_hash` unique, `user_id` FK with
-   cascade, `created_at`, `expires_at`, `last_used_at`, `revoked_at`). Store methods:
-   `create_session` (returns the random token once; only its SHA-256 is stored),
-   `user_for_token` (rejects unknown, expired, idle, revoked and disabled-user tokens, and
-   updates `last_used_at` at most once a minute so reads are not writes), `revoke_session`,
-   `revoke_all(user_id)`. Settings for idle and absolute lifetimes. Tests: expiry with an
-   injected clock, deleting or disabling a user ends the session, the plaintext token is
-   nowhere in the database.
+2. [x] `mu/2-2-sessions`: Alembic `0004` and a `sessions` table (`token_hash` unique, `user_id` FK
+   with cascade, `created_at`, `expires_at`, `last_used_at`, `revoked_at`). Store methods:
+   `create_session(user_id, policy)` returns the token once (only its SHA-256 is stored),
+   `user_for_token` (unknown, expired, idle, revoked and disabled-user tokens are all None;
+   `last_used_at` is rewritten at most once a minute, in SQL, so reads are not writes),
+   `revoke_session`, `revoke_all_sessions(user_id, except_token=)`, `purge_sessions`.
+   `SessionPolicy` (idle 7 days, lifetime 30 days, settings `L_SPACE_SESSION_IDLE_DAYS` and
+   `L_SPACE_SESSION_LIFETIME_DAYS`); every method takes `now` so tests control the clock.
+   Disabling an account stops its tokens working without revoking them (enabling it again
+   revives them; step 5 makes the disable route revoke too). Nothing calls `purge_sessions` yet:
+   step 3 runs it at startup.
 3. [ ] `mu/2-3-auth-routes`: `OAuth2PasswordBearer(tokenUrl="auth/token")`, `POST
    /auth/token` (form login), `POST /auth/logout`, `GET /me`; `current_user` now reads the
    bearer token (401 with `WWW-Authenticate` for a missing, bad or expired one; the same

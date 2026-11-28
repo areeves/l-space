@@ -11,7 +11,7 @@ Two interfaces, so that no book can be read without saying whose it is:
 from abc import ABC, abstractmethod
 from collections.abc import Iterable
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from l_space.core.settings import Settings
 from l_space.library import queries
@@ -47,6 +47,29 @@ class User:
     is_admin: bool
     disabled: bool
     created_at: datetime
+
+
+@dataclass(frozen=True)
+class SessionPolicy:
+    """How long a login lasts: ``idle`` since last use, ``lifetime`` since it was issued."""
+
+    idle: timedelta = timedelta(days=7)
+    lifetime: timedelta = timedelta(days=30)
+
+    @classmethod
+    def from_settings(cls, settings: Settings) -> "SessionPolicy":
+        return cls(
+            idle=timedelta(days=settings.session_idle_days),
+            lifetime=timedelta(days=settings.session_lifetime_days),
+        )
+
+
+@dataclass(frozen=True)
+class NewSession:
+    """A freshly issued login. ``token`` exists only here: the store keeps its hash."""
+
+    token: str
+    expires_at: datetime
 
 
 class UsernameTaken(ValueError):
@@ -91,6 +114,36 @@ class LibraryStore(ABC):
     def password_hash_for(self, user_id: int) -> str | None:
         """The stored hash, or None if the account has no password yet. It is deliberately not
         a field of ``User``, so it cannot end up in a response by accident."""
+
+    @abstractmethod
+    def create_session(
+        self, user_id: int, policy: SessionPolicy, now: datetime | None = None
+    ) -> NewSession:
+        """Issue a new login token for ``user_id`` (every login gets its own). Raises
+        ``UnknownUser``. ``now`` is for tests."""
+
+    @abstractmethod
+    def user_for_token(
+        self, token: str, policy: SessionPolicy, now: datetime | None = None
+    ) -> User | None:
+        """The account a token belongs to, or None for a token that is unknown, expired, idle
+        for too long, revoked, or whose account is disabled. A valid use is recorded (at most
+        once a minute) so the idle limit counts from it."""
+
+    @abstractmethod
+    def revoke_session(self, token: str, now: datetime | None = None) -> bool:
+        """End one login. True if a live session was ended."""
+
+    @abstractmethod
+    def revoke_all_sessions(
+        self, user_id: int, *, except_token: str | None = None, now: datetime | None = None
+    ) -> int:
+        """End every live login of an account (optionally keeping one). Returns how many."""
+
+    @abstractmethod
+    def purge_sessions(self, policy: SessionPolicy, now: datetime | None = None) -> int:
+        """Delete sessions that can never be used again (expired, idle too long, or revoked).
+        Returns how many. Housekeeping only: ``user_for_token`` already ignores them."""
 
     @abstractmethod
     def default_owner(self) -> User:
