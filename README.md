@@ -67,6 +67,16 @@ suffixes in credits (`Jane Doe - translator`), podcasts mixed in with books, and
 store metadata. Ratings in the export are mostly Audible's community average; `My Rating` is
 usually sparse, so recommendations can't lean on it alone.
 
+### Accounts
+
+```bash
+l-space set-password owner          # the migrated owner has no password until you set one
+l-space create-user alice [--admin] # asks for a password (12 or more characters)
+```
+
+Passwords are prompted for, never passed as arguments, and stored as argon2id hashes. Login
+over the API comes next, so for now these only prepare the accounts.
+
 ### The API
 
 The API acts on one library at a time. Until accounts and login arrive, that is the default

@@ -1,17 +1,20 @@
 """Tiny CLI: ``l-space import library.csv``, ``l-space ask "..."``, and a few exact queries."""
 
 import argparse
+import getpass
 import sys
 from pathlib import Path
 
 import httpx2
 
+from l_space.accounts import set_password
 from l_space.ask.answer import answer_question
+from l_space.core.security import PasswordPolicyError, check_password_policy
 from l_space.core.settings import get_settings
 from l_space.ingestion.loaders import load_ale_csv
 from l_space.library.engine import get_engine
 from l_space.library.migrate import migrate, prepare_database
-from l_space.library.store import LibraryStore
+from l_space.library.store import LibraryStore, UsernameTaken
 from l_space.models.provider import from_settings, router_from_settings
 
 
@@ -27,6 +30,11 @@ def main() -> None:
     migrate_cmd.add_argument(
         "--owner", help="Name of the account that takes over an existing library (first migration only)"
     )
+    create = sub.add_parser("create-user", help="Add an account; asks for its password")
+    create.add_argument("username")
+    create.add_argument("--admin", action="store_true", help="Make it an administrator")
+    setpw = sub.add_parser("set-password", help="Set or change an account's password (asks for it)")
+    setpw.add_argument("username")
     sub.add_parser("series-gaps", help="Numbered series where you own later books but not earlier ones")
     sub.add_parser("narrators", help="Narrators ranked by number of audiobooks")
     args = parser.parse_args()
@@ -41,6 +49,22 @@ def main() -> None:
     except RuntimeError as exc:
         sys.exit(str(exc))
     store = LibraryStore.from_settings(settings)
+    if args.command == "create-user":
+        password = _ask_new_password()
+        try:
+            user = store.create_user(args.username, is_admin=args.admin)
+        except (UsernameTaken, ValueError) as exc:
+            sys.exit(f"Could not create the account: {exc}")
+        set_password(store, user.id, password)
+        print(f"Created {user.username}")
+        return
+    if args.command == "set-password":
+        user = store.find_user(args.username)
+        if user is None:
+            sys.exit(f"No such account: {args.username}")
+        set_password(store, user.id, _ask_new_password())
+        print(f"Password set for {user.username}")
+        return
     library = store.for_user(store.default_owner().id)  # until login exists (phase 2)
     if args.command == "import":
         print(f"Imported {library.import_books(load_ale_csv(args.csv)).summary()}")
@@ -72,3 +96,16 @@ def main() -> None:
     elif args.command == "narrators":
         for name, count in library.narrator_counts():
             print(f"{count:3d}  {name}")
+
+
+def _ask_new_password() -> str:
+    """Prompt twice, without echo. A password is never taken from the command line or the
+    environment, where it would end up in shell history and process listings."""
+    password = getpass.getpass("New password: ")
+    try:
+        check_password_policy(password)
+    except PasswordPolicyError as exc:
+        sys.exit(str(exc))
+    if getpass.getpass("Repeat the password: ") != password:
+        sys.exit("The passwords do not match")
+    return password

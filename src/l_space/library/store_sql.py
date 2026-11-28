@@ -303,6 +303,22 @@ class SqlLibraryStore(LibraryStore):
     def find_user(self, username: str) -> User | None:
         return self._one(tables.users.c.username_cf == username.strip().casefold())
 
+    def set_password_hash(self, user_id: int, password_hash: str) -> None:
+        with self.engine.begin() as conn:
+            changed = conn.execute(
+                update(tables.users)
+                .where(tables.users.c.id == user_id)
+                .values(password_hash=password_hash)
+            )
+        if changed.rowcount == 0:
+            raise UnknownUser(user_id)
+
+    def password_hash_for(self, user_id: int) -> str | None:
+        with self.engine.connect() as conn:
+            return conn.execute(
+                select(tables.users.c.password_hash).where(tables.users.c.id == user_id)
+            ).scalar_one_or_none()
+
     def default_owner(self) -> User:
         with self.engine.connect() as conn:
             row = conn.execute(select(tables.users).order_by(tables.users.c.id).limit(1)).first()

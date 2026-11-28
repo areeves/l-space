@@ -378,12 +378,15 @@ replaces the stand-in with real login and makes import an upload. Steps (branche
 `mu/2-N-...`, PRs with `multi-user` as base); each ends with the suite green and a mutation
 check on its new tests:
 
-1. [ ] `mu/2-1-passwords`: `core/security.py` (argon2id via `argon2-cffi`, `verify` that
-   takes the same time for an unknown user by checking against a dummy hash, rehash when
-   parameters change, the password policy). Store methods `set_password` and
-   `password_hash_for`. CLI `create-user NAME [--admin]` and `set-password NAME`, both
-   prompting with `getpass` (a password never travels on the command line or in the
-   environment). This is how the migrated owner gets its first password. No routes yet.
+1. [x] `mu/2-1-passwords`: `core/security.py` (argon2id through `argon2-cffi`; `verify_password`
+   with no stored hash still does one full verification against a dummy hash; length policy
+   12 to 1024; `needs_rehash`) and `accounts.py` (`set_password`, `authenticate`: an unknown
+   user, wrong password, no password and a disabled account are all None and each costs one
+   verification; a correct login on an out-of-date hash rehashes). The store takes only hashes
+   (`set_password_hash`, `password_hash_for`); the hash is not a field of `User`. CLI
+   `create-user NAME [--admin]` and `set-password NAME` prompt without echo, twice, and take no
+   password argument. The migrated owner gets its first password with
+   `l-space set-password owner`. No routes yet.
 2. [ ] `mu/2-2-sessions`: Alembic `0004`: `sessions` (`token_hash` unique, `user_id` FK with
    cascade, `created_at`, `expires_at`, `last_used_at`, `revoked_at`). Store methods:
    `create_session` (returns the random token once; only its SHA-256 is stored),

@@ -16,6 +16,7 @@ dependencies = [
     "httpx2>=2.16",
     "sqlalchemy>=2.0",
     "alembic>=1.13",
+    "argon2-cffi>=23.1",
 ]
 
 [project.optional-dependencies]
