@@ -373,9 +373,79 @@ Decisions (Phase 1):
 
 ### Phase 2: Authentication and import
 
+Phase 1 left one default owner with no password and a `current_user` stand-in; this phase
+replaces the stand-in with real login and makes import an upload. Steps (branches
+`mu/2-N-...`, PRs with `multi-user` as base); each ends with the suite green and a mutation
+check on its new tests:
+
+1. [ ] `mu/2-1-passwords`: `core/security.py` (argon2id via `argon2-cffi`, `verify` that
+   takes the same time for an unknown user by checking against a dummy hash, rehash when
+   parameters change, the password policy). Store methods `set_password` and
+   `password_hash_for`. CLI `create-user NAME [--admin]` and `set-password NAME`, both
+   prompting with `getpass` (a password never travels on the command line or in the
+   environment). This is how the migrated owner gets its first password. No routes yet.
+2. [ ] `mu/2-2-sessions`: Alembic `0004`: `sessions` (`token_hash` unique, `user_id` FK with
+   cascade, `created_at`, `expires_at`, `last_used_at`, `revoked_at`). Store methods:
+   `create_session` (returns the random token once; only its SHA-256 is stored),
+   `user_for_token` (rejects unknown, expired, idle, revoked and disabled-user tokens, and
+   updates `last_used_at` at most once a minute so reads are not writes), `revoke_session`,
+   `revoke_all(user_id)`. Settings for idle and absolute lifetimes. Tests: expiry with an
+   injected clock, deleting or disabling a user ends the session, the plaintext token is
+   nowhere in the database.
+3. [ ] `mu/2-3-auth-routes`: `OAuth2PasswordBearer(tokenUrl="auth/token")`, `POST
+   /auth/token` (form login), `POST /auth/logout`, `GET /me`; `current_user` now reads the
+   bearer token (401 with `WWW-Authenticate` for a missing, bad or expired one; the same
+   response for a wrong password and an unknown user); `python-multipart`; settings to turn
+   `/docs`, `/redoc` and `/openapi.json` off. The route-enumeration test: every route except
+   the allowlist (`/health`, `/auth/token`, and the docs routes when enabled) returns 401
+   without credentials. Existing API tests move to real tokens through a `login` helper; the
+   default-owner test is replaced by "no token, no library".
+4. [ ] `mu/2-4-login-throttling`: failed-login limits per username and per client address,
+   429 with `Retry-After`, a successful login does not reset the per-address count; clock
+   injected for tests. See the storage decision below.
+5. [ ] `mu/2-5-account-management`: `require_admin` dependency; `POST /admin/users` (create,
+   returns no password), `POST /admin/users/{username}/disable` and `/enable` (disabling also
+   revokes sessions), `POST /me/password` (needs the current password, revokes the other
+   sessions). Tests: a non-admin gets 403 on `/admin/*`; concurrent creation of one username
+   gives exactly one account (D8); the last admin cannot disable themselves.
+6. [ ] `mu/2-6-upload-import`: `POST /library/import` takes a multipart file and the path
+   parameter goes away (the CLI keeps `import PATH [--user NAME]`). Size cap enforced while
+   streaming to a temp file, row cap, UTF-8 (with BOM) check, CSV field-size limit passed to
+   the loader instead of `csv.field_size_limit(10**9)` at import time, errors that never echo
+   a server path, one import at a time per user (a second gets 409), and the empty-import
+   guard. Tests: oversized, non-CSV, wrong-encoding and empty uploads each leave the library
+   untouched; concurrent imports for one user serialize and for two users both succeed (D8).
+
+Decisions (Phase 2), proposed; change any before the step that needs it:
+
+- **Signup (D3 leaves it open):** admin-created accounts only, via `POST /admin/users` and the
+  CLI. No unauthenticated write endpoint exists, so there is nothing to abuse or throttle
+  there, and no invite table. Invite codes can be added later without changing sessions. This
+  replaces the `POST /auth/register` line below.
+- **Owner bootstrap:** `l-space set-password owner` after migrating, from the CLI only. Until
+  then the owner cannot log in, and with no default caller any request is a 401.
+- **Password policy:** at least 12 characters, at most 1024, any characters; no composition
+  rules and no breached-password list for now.
+- **Session lifetime:** 7 days idle, 30 days absolute, both settings. A new token per login.
+- **Throttling storage:** in memory, behind a small interface, for one process (the SQLite
+  deployment). It resets on restart and is wrong across several workers, which the Postgres
+  phase should answer with a table. The alternative is a table now, at the cost of a write per
+  failed attempt and another migration.
+- **Empty-import guard:** an upload with zero valid books is a 400 and changes nothing; the
+  CLI needs `--allow-empty`. A smarter "this would remove most of your library" check waits
+  until someone needs it.
+- **Upload limits:** 20 MB and 20,000 rows by default, both settings.
+- **Test clients:** a `login` helper that makes real tokens; dependency overrides stay only
+  in tests that are not about auth.
+- **Disabled users:** every route answers 401, the same as a bad token.
+
+Not in this phase: cookies, password reset by email, MFA, registration by invite.
+
+Original checklist (kept for reference; the steps above cover it):
+
 - [ ] `core/security.py`: argon2 password hashing, constant-time comparison, minimum password
   policy.
-- [ ] Endpoints: `POST /auth/register` (gated by D3: invite code or admin-created), `POST
+- [ ] Endpoints: `POST /auth/register` (see the Phase 2 decision: admin-created instead), `POST
   /auth/token` (form-encoded, FastAPI's `OAuth2PasswordRequestForm`, so Swagger UI's Authorize
   button works; returns a random opaque token), `POST /auth/logout` (revokes the session),
   `GET /me`. Store only a hash of each token in a `sessions` table (user, created, expires,
@@ -513,11 +583,12 @@ Notes for whoever builds it: the OpenAPI schema is the contract; auth is bearer-
 ## 8. Migrating an existing single-user install
 
 - Back up the database file first.
-- `l-space migrate` bumps the schema to v3, creates the owner account (name from a CLI flag or
-  prompt), and assigns all existing books to it. No re-import is needed because `books.data`
-  remains the source of truth and the derived columns are rebuilt from it.
-- Document the one-way nature of the migration, or ship a downgrade that drops `user_id` for
-  single-owner databases.
+- `l-space migrate` upgrades the schema (revision `0002` adds `users` and book ownership),
+  creates the owner account automatically (`owner`, or `--owner NAME` /
+  `L_SPACE_DEFAULT_OWNER`; admin, no password until Phase 2), and assigns all existing books to
+  it. No re-import is needed because `books.data` remains the source of truth and the derived
+  columns are rebuilt from it.
+- The migration is one-way (decided in Phase 1) and the README says to back up first.
 
 ---
 
