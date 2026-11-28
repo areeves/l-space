@@ -83,6 +83,16 @@ class LibraryStore(ABC):
         """Look an account up by username, ignoring case."""
 
     @abstractmethod
+    def set_password_hash(self, user_id: int, password_hash: str) -> None:
+        """Store an already-hashed password. Raises ``UnknownUser``. The store never sees a
+        plaintext password."""
+
+    @abstractmethod
+    def password_hash_for(self, user_id: int) -> str | None:
+        """The stored hash, or None if the account has no password yet. It is deliberately not
+        a field of ``User``, so it cannot end up in a response by accident."""
+
+    @abstractmethod
     def default_owner(self) -> User:
         """The first account: who the app acts as until login exists (phase 2)."""
 
