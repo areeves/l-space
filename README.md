@@ -67,6 +67,19 @@ suffixes in credits (`Jane Doe - translator`), podcasts mixed in with books, and
 store metadata. Ratings in the export are mostly Audible's community average; `My Rating` is
 usually sparse, so recommendations can't lean on it alone.
 
+### The API
+
+The API acts on one library at a time. Until accounts and login arrive, that is the default
+owner's. Books are addressed by an opaque `public_id`, never by a database id or an Audible ID:
+
+| Route | |
+| --- | --- |
+| `GET /library/books` | the caller's books (`BookOut`: no database `id`, no `raw` row) |
+| `GET /library/books/{public_id}` | one book; another account's id and an unknown id give the same 404 |
+| `POST /library/import?path=...` | upsert import; returns added / updated / unchanged / removed / total |
+| `GET /library/narrators`, `GET /library/series-gaps` | aggregates over the caller's books |
+| `POST /ask` | a natural-language question, answered from the caller's books |
+
 ### The database
 
 Storage is SQLAlchemy Core over SQLite (`data/l-space.db` by default; Postgres support is
