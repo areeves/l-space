@@ -7,6 +7,7 @@ from fastapi import FastAPI
 from l_space import __version__
 from l_space.api.auth import router as auth_router
 from l_space.api.routes import router
+from l_space.api.throttle import LoginThrottle
 from l_space.core.settings import get_settings
 from l_space.library.migrate import prepare_database
 from l_space.library.store import LibraryStore, SessionPolicy
@@ -36,6 +37,7 @@ def create_app() -> FastAPI:
             {"persistAuthorization": True} if settings.swagger_persist_authorization else None
         ),
     )
+    app.state.login_throttle = LoginThrottle.from_settings(settings)
     app.include_router(auth_router)
     app.include_router(router)
     return app

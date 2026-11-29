@@ -84,7 +84,12 @@ curl -H "Authorization: Bearer <access_token>" http://localhost:8000/library/boo
 
 In Swagger UI (`/docs`) the Authorize button does the same. A token lasts 30 days, or 7 days
 without use (`L_SPACE_SESSION_LIFETIME_DAYS`, `L_SPACE_SESSION_IDLE_DAYS`); the server keeps
-only a hash of it. `POST /auth/logout` ends one login. Set `L_SPACE_DOCS_ENABLED=false` to
+only a hash of it. `POST /auth/logout` ends one login. Failed logins are limited: 5 per
+username and 20 per client address in 15 minutes, after which `/auth/token` answers 429 with a
+`Retry-After` (even for the right password). The counts live in the process's memory
+(`L_SPACE_LOGIN_MAX_FAILURES_PER_USER`, `..._PER_ADDRESS`, `L_SPACE_LOGIN_WINDOW_SECONDS`).
+Behind a reverse proxy that sets `X-Forwarded-For`, set `L_SPACE_TRUST_X_FORWARDED_FOR=true` so
+the limit sees real client addresses; otherwise leave it off. Set `L_SPACE_DOCS_ENABLED=false` to
 turn off `/docs`, `/redoc` and `/openapi.json` outside development, and
 `L_SPACE_SWAGGER_PERSIST_AUTHORIZATION=true` to have Swagger UI remember your token.
 

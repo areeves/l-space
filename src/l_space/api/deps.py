@@ -1,8 +1,9 @@
 """Dependencies shared by every router: the store, the session policy and who is calling."""
 
-from fastapi import Depends, HTTPException
+from fastapi import Depends, HTTPException, Request
 from fastapi.security import OAuth2PasswordBearer
 
+from l_space.api.throttle import LoginThrottle
 from l_space.core.settings import Settings, get_settings
 from l_space.library.store import LibraryStore, SessionPolicy, User, UserLibrary
 
@@ -17,6 +18,10 @@ def get_store(settings: Settings = Depends(get_settings)) -> LibraryStore:
 
 def get_session_policy(settings: Settings = Depends(get_settings)) -> SessionPolicy:
     return SessionPolicy.from_settings(settings)
+
+
+def get_login_throttle(request: Request) -> LoginThrottle:
+    return request.app.state.login_throttle
 
 
 def not_authenticated() -> HTTPException:
