@@ -7,6 +7,7 @@ from fastapi.routing import APIRoute
 from fastapi.testclient import TestClient
 
 from fakes import FakeProvider
+from l_space.accounts import set_password
 from l_space.api.routes import current_user, get_library, get_provider, get_store, router
 from l_space.api.schemas import BookOut
 from l_space.library import queries
@@ -16,13 +17,23 @@ from l_space.main import create_app
 SAMPLE = Path(__file__).parent.parent / "data" / "sample" / "library.csv"
 
 
+PASSWORD = "a long enough password"
+
+
 def client_as(store, user, provider=None) -> TestClient:
+    """A client logged in as ``user`` through the real login route, so these tests also prove
+    that the token, not an override, decides whose library a request sees."""
     app = create_app()
     app.dependency_overrides[get_store] = lambda: store
-    app.dependency_overrides[current_user] = lambda: user
     if provider is not None:
         app.dependency_overrides[get_provider] = lambda: provider
-    return TestClient(app)
+    client = TestClient(app)
+    set_password(store, user.id, PASSWORD)
+    token = client.post(
+        "/auth/token", data={"username": user.username, "password": PASSWORD}
+    ).json()["access_token"]
+    client.headers["Authorization"] = f"Bearer {token}"
+    return client
 
 
 @pytest.fixture
@@ -132,17 +143,20 @@ def test_ask_answers_from_the_callers_library(two_users):
     assert full.post("/ask", json={"question": "How many?"}).status_code == 200
 
 
-def test_the_default_caller_is_the_default_owner(tmp_path):
-    from l_space.core.settings import Settings
-    from l_space.library.engine import get_engine
-    from l_space.library.migrate import migrate
-    from l_space.library.store import LibraryStore
-
-    settings = Settings(_env_file=None, db_path=tmp_path / "t.db")
-    migrate(get_engine(settings))
+def test_without_a_token_there_is_no_library(two_users):
+    store, *_ = two_users
     app = create_app()
-    app.dependency_overrides[get_store] = lambda: LibraryStore.from_settings(settings)
+    app.dependency_overrides[get_store] = lambda: store
     client = TestClient(app)
-    assert client.post("/library/import", params={"path": str(SAMPLE)}).json()["added"] == 12
-    assert len(client.get("/library/books").json()) == 12
-    get_engine(settings).dispose()
+    assert client.get("/library/books").status_code == 401
+    assert client.post("/library/import", params={"path": str(SAMPLE)}).status_code == 401
+
+
+def test_one_users_token_never_opens_another_users_library(two_users):
+    store, *_ = two_users
+    as_alice = client_as(store, store.find_user("alice"))
+    as_bob = client_as(store, store.find_user("bob"))
+    assert as_alice.headers["Authorization"] != as_bob.headers["Authorization"]
+    assert {b["title"] for b in as_alice.get("/library/books").json()}.isdisjoint(
+        {b["title"] for b in as_bob.get("/library/books").json()}
+    )

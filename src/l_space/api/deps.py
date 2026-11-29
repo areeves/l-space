@@ -1,0 +1,45 @@
+"""Dependencies shared by every router: the store, the session policy and who is calling."""
+
+from fastapi import Depends, HTTPException
+from fastapi.security import OAuth2PasswordBearer
+
+from l_space.core.settings import Settings, get_settings
+from l_space.library.store import LibraryStore, SessionPolicy, User, UserLibrary
+
+# ``auto_error=False`` so a missing header and a bad token are rejected by the same code below
+# and look identical. ``tokenUrl`` also makes Swagger UI show an Authorize button.
+oauth2_scheme = OAuth2PasswordBearer(tokenUrl="auth/token", auto_error=False)
+
+
+def get_store(settings: Settings = Depends(get_settings)) -> LibraryStore:
+    return LibraryStore.from_settings(settings)
+
+
+def get_session_policy(settings: Settings = Depends(get_settings)) -> SessionPolicy:
+    return SessionPolicy.from_settings(settings)
+
+
+def not_authenticated() -> HTTPException:
+    return HTTPException(
+        status_code=401, detail="Not authenticated", headers={"WWW-Authenticate": "Bearer"}
+    )
+
+
+def current_user(
+    token: str | None = Depends(oauth2_scheme),
+    store: LibraryStore = Depends(get_store),
+    policy: SessionPolicy = Depends(get_session_policy),
+) -> User:
+    """Who is making the request, from the bearer token. A missing, malformed, unknown, expired,
+    idle or revoked token, and a disabled account, are all the same 401."""
+    user = store.user_for_token(token, policy) if token else None
+    if user is None:
+        raise not_authenticated()
+    return user
+
+
+def get_library(
+    user: User = Depends(current_user), store: LibraryStore = Depends(get_store)
+) -> UserLibrary:
+    """The caller's own library: the only way a route reaches books."""
+    return store.for_user(user.id)

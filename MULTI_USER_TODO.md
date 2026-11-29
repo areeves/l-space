@@ -398,14 +398,18 @@ check on its new tests:
    Disabling an account stops its tokens working without revoking them (enabling it again
    revives them; step 5 makes the disable route revoke too). Nothing calls `purge_sessions` yet:
    step 3 runs it at startup.
-3. [ ] `mu/2-3-auth-routes`: `OAuth2PasswordBearer(tokenUrl="auth/token")`, `POST
-   /auth/token` (form login), `POST /auth/logout`, `GET /me`; `current_user` now reads the
-   bearer token (401 with `WWW-Authenticate` for a missing, bad or expired one; the same
-   response for a wrong password and an unknown user); `python-multipart`; settings to turn
-   `/docs`, `/redoc` and `/openapi.json` off. The route-enumeration test: every route except
-   the allowlist (`/health`, `/auth/token`, and the docs routes when enabled) returns 401
-   without credentials. Existing API tests move to real tokens through a `login` helper; the
-   default-owner test is replaced by "no token, no library".
+3. [x] `mu/2-3-auth-routes`: `api/deps.py` (`get_store`, `get_session_policy`, `current_user`,
+   `get_library`; `routes.py` re-exports them, so overrides keyed on them still work) and
+   `api/auth.py`: `POST /auth/token` (form login; unknown user, wrong password, no password and
+   a disabled account are one identical 401), `POST /auth/logout` (ends that login only),
+   `GET /me` (`username`, `is_admin`, `created_at`; no id). `OAuth2PasswordBearer` with
+   `auto_error=False`, so a missing header, a wrong scheme and a bad token are the same 401 with
+   `WWW-Authenticate: Bearer`, and Swagger UI shows the padlock. Startup purges dead sessions.
+   Settings `L_SPACE_DOCS_ENABLED` and `L_SPACE_SWAGGER_PERSIST_AUTHORIZATION`;
+   `python-multipart` added. Tests: every route in the app outside the allowlist (`/health`,
+   `/auth/token`, the docs routes) is a 401 without credentials, enumerated through the app's
+   included routers; every other route shows the padlock in the OpenAPI schema; the isolation
+   tests now log in through the real route, so the token decides whose library a request sees.
 4. [ ] `mu/2-4-login-throttling`: failed-login limits per username and per client address,
    429 with `Retry-After`, a successful login does not reset the per-address count; clock
    injected for tests. See the storage decision below.
