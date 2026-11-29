@@ -1,12 +1,15 @@
 # Multi-user rework (experimental)
 
-**Status:** planning. Nothing in this document is implemented yet.
+**Status:** Phases 0.5 to 2 are merged (data layer on SQLAlchemy Core and Alembic, tenancy,
+authentication, upload import). Phase 3 (gate the model) is next and is broken into steps
+below. `main` is still `f9b3d35`.
 
-**Branch policy:** `main` stays single-user. All of this work happens on the `multi-user`
-branch, which was cut from `main` at `f9b3d35` (after PR #4: `BookFilter`, column-backed
-SQLite store, derived columns and child tables). Nothing here is promised to merge. Merge
-`main` into `multi-user` regularly so the branches don't drift; the likely conflict hot spots
-are `library/store_sqlite.py`, `api/routes.py` and `ask/executor.py`.
+**Branch policy:** `main` stays single-user and `multi-user` is cut from it (at `f9b3d35`,
+after PR #4). Nothing here is promised to merge. The rule: **whenever `main` moves, merge
+`main` into `multi-user` straight away** (a merge commit, never a rebase of shared history),
+so the branches cannot drift. `multi-user` is otherwise the line of development, and feature
+branches (`mu/<phase>-<n>-...`) are merged into it and deleted. The likely conflict hot spots
+are `library/store_sql.py`, `api/routes.py` and `ask/executor.py`.
 
 Tick boxes as work lands. Record decisions in section 4 as they are made.
 
@@ -140,8 +143,8 @@ Mark each as decided and record the outcome.
   place (keeping `id` and `public_id`), identical rows are skipped, new rows are inserted, and
   books missing from the CSV are deleted. The import returns added / updated / unchanged /
   removed counts. Why: D5's `public_id` needs rows to survive re-imports; skipping unchanged
-  rows lets the library version (the phase 3 cache key) change only when something really
-  changed; and stable rows leave room for per-book user state (the README's planned
+  rows will let the library version (the phase 3 cache key; not built yet) change only when
+  something really changed; and stable rows leave room for per-book user state (the README's planned
   "correct the recommendations"). No soft-delete until there is per-book state to lose.
 - [x] **D8. Connection strategy on SQLite.** *Decided:* a SQLAlchemy engine (D9) with a pool
   of one (`pool_size=1, max_overflow=0`), so database access is serialized. Rationale: SQLite
@@ -174,10 +177,17 @@ Each phase is meant to be one or a few reviewable PRs against `multi-user`.
 ### Phase 0: Preparation
 
 - [x] Decide D1-D9 and record them (all recorded in section 4).
-- [ ] Test scaffolding: a fixture that creates two users, each with a distinct library.
-- [ ] README positioning note (see section 1), drafted on this branch only.
+- [x] Test scaffolding: a fixture that creates two users, each with a distinct library
+  (`two_users` in `tests/conftest.py`).
+- [ ] README positioning note (see section 1), drafted on this branch only. Two README sections
+  are still wrong for a multi-user deployment: **Design principles** ("Local first" and "Your
+  data stays yours") and **Roadmap** (its Phase 1 to 3 are the single-user product roadmap and
+  clash with this plan's phase numbers).
 
 ### Phase 0.5: Port the data layer to SQLAlchemy Core and Alembic (D9)
+
+Done. The numbered steps below are authoritative; the checklist after them is the original
+plan, kept for reference and ticked to match what landed.
 
 A behaviour-preserving refactor with no new features. The existing differential store tests
 and schema tests are the safety net. It lands before phase 1 so the tenancy SQL and its
@@ -230,16 +240,16 @@ cleanly), then 3, then 4 and 5 (independent of each other), then 6.
   transaction, never a whole request. A connect hook sets `PRAGMA foreign_keys=ON` and
   `busy_timeout`; WAL and `BEGIN IMMEDIATE` wait until real concurrency is needed. Handle
   `:memory:` for tests (`StaticPool`).
-- [ ] **Port the store.** `SqliteLibraryStore` becomes a store built on an engine (for
+- [x] **Port the store.** `SqliteLibraryStore` becomes a store built on an engine (for
   example `SqlLibraryStore`), using Core `insert` / `select` / `delete`. `index_rows()` stays
   the single place that derives columns and child rows. Keep the `SqliteLibraryStore` name
   as an alias until the tests and callers are updated.
-- [ ] **`build_where` returns a SQLAlchemy expression**, not `(sql, params)`: `exists()`
+- [x] **`build_where` returns a SQLAlchemy expression**, not `(sql, params)`: `exists()`
   subqueries over the child tables, comparison expressions on the numeric columns. Substring
   matching goes through one helper (`instr(...) > 0` on SQLite, `strpos(...) > 0` on
   Postgres, via a dialect-specific compile rule), always against the pre-casefolded columns
   and a needle normalised with `str.casefold().strip()`.
-- [ ] **Ordering helper.** One `title_order()` used everywhere `ORDER BY title` appears, so
+- [x] **Ordering helper.** One `title_order()` used everywhere `ORDER BY title` appears, so
   Postgres can apply `COLLATE "C"` later without touching callers. On SQLite it stays binary.
 - [x] **Alembic.** `alembic.ini` and `migrations/` reading the URL from `Settings`;
   `render_as_batch=True` for SQLite. Baseline revision `0001` is the current v2 schema.
@@ -348,8 +358,9 @@ Decisions (Phase 1):
   stored `data` blob is identical, insert new rows with a fresh `public_id`, delete the user's
   books that are absent from the CSV (child rows cascade); an updated book's child rows are
   replaced. Duplicate ASINs within one CSV: the last row wins, as today. Return an
-  `ImportResult` with added / updated / unchanged / removed counts. Bump the user's library
-  version only when something changed.
+  `ImportResult` with added / updated / unchanged / removed counts. (There is no library
+  version yet: it arrives with the answer cache as `users.library_version`, Alembic `0005`,
+  in Phase 3 step 4, and is bumped by `import_books` there.)
 - [x] **Use the store, not lists.** `execute(plan, store)` and
   `answer_question(question, store, ...)` replace the `books: list[Book]` parameter (this
   also touches `evals/run.py`, `tests/test_ask_pipeline.py` and `tests/test_ask_executor.py`,
@@ -419,10 +430,9 @@ check on its new tests:
    the limit; refused attempts are not recorded, so waiting always works. A success forgets the
    account's failures but not the address's other ones. Memory is bounded (`L_SPACE_LOGIN_MAX_TRACKED`).
    Client address: the connection, or the last `X-Forwarded-For` entry only with
-   `L_SPACE_TRUST_X_FORWARDED_FOR=true`. Known trade-offs: in memory and per process (a table in
-   the Postgres phase), and someone who keeps guessing a name keeps that account's logins refused
-   until they stop (bounded by the address limit). The lock around the counters is not
-   covered by a test: Python's GIL hides the race a missing lock would allow.
+   `L_SPACE_TRUST_X_FORWARDED_FOR=true`. Someone who keeps guessing a name keeps that account's logins
+   refused until they stop (bounded by the address limit). Other known limits: see Deferred
+   defects (D-1, D-5).
 5. [x] `mu/2-5-account-management`: `require_admin` (403) as a dependency of the whole
    `/admin` router; `POST /admin/users` (username 1 to 64 characters after trimming; the password
    hash goes into the same insert as the account, so there is never an account with no password
@@ -433,9 +443,8 @@ check on its new tests:
    bring old tokens back. `POST /me/password` needs the current password, goes through the
    login throttle (a stolen token cannot guess it), ends the account's other sessions and keeps
    the current one. Tests include eight threads creating one username (exactly one 201) on a
-   file database. Known: on Postgres two administrators disabling each other at once would need
-   row locks or SERIALIZABLE (Postgres phase); there is no list-users route yet, and admin
-   password reset is left to the CLI's `set-password`.
+   file database. Known: there is no list-users route yet, and admin password reset is left to
+   the CLI's `set-password`. See Deferred defects (D-2).
 6. [x] `mu/2-6-upload-import`: `POST /library/import` takes a multipart `file` and no path. The
    file is read and validated completely (`ingestion/service.py`, `read_ale_books`) before the
    store is touched, so every failure leaves the library as it was: not UTF-8 (BOM accepted),
@@ -446,12 +455,10 @@ check on its new tests:
    received in full before the route runs, and `Content-Length` can be missing or false) and
    answers 413 over `L_SPACE_MAX_UPLOAD_BYTES` (20 MB), for that route only. One import at a
    time per user (`UserLocks`, a second gets 409; another user is unaffected); in memory, so
-   per process (an advisory lock in the Postgres phase). The CLI keeps `import PATH` and gains
+   per process (D-5). The CLI keeps `import PATH` and gains
    `--user NAME` and `--allow-empty`. Deviation from the plan: the csv module's field-size
    limit is process-wide and cannot be passed to a reader, so it stays set once in the loader,
-   but at 1 MB instead of 10**9. Known: `Content-Length` over the limit is refused before
-   reading, but no test can tell that from the counting alone (same response); the 413 and
-   the row cap protect the server's disk and memory, not its CPU (a 20 MB file is still parsed).
+   but at 1 MB instead of 10**9. See Deferred defects (D-3, D-4, D-5).
 Decisions (Phase 2), proposed; change any before the step that needs it:
 
 - **Signup (D3 leaves it open):** admin-created accounts only, via `POST /admin/users` and the
@@ -477,7 +484,8 @@ Decisions (Phase 2), proposed; change any before the step that needs it:
 
 Not in this phase: cookies, password reset by email, MFA, registration by invite.
 
-Original checklist (kept for reference; the steps above cover it):
+Original checklist, **superseded** by the steps above (kept for reference; its boxes are not
+maintained):
 
 - [ ] `core/security.py`: argon2 password hashing, constant-time comparison, minimum password
   policy.
@@ -513,6 +521,9 @@ Original checklist (kept for reference; the steps above cover it):
 
 ### Phase 3: Gate the model
 
+**Security invariant:** the model has no tools, and a prompt contains only the caller's rows.
+Re-check both before any admin route or tool-using writer is added.
+
 Today `POST /ask` runs `answer_question` in a threadpool worker, and one question makes two
 model calls (the router writes a plan, the writer drafts the answer) with a single 300 s
 timeout. Nothing limits how many run at once, so on one model server they would queue invisibly
@@ -538,7 +549,11 @@ application where they can be tested and measured. Steps (branches `mu/3-N-...`,
    (default 1), a FIFO wait queue at most `L_SPACE_LLM_QUEUE_DEPTH` deep (default 3), a
    `L_SPACE_LLM_MAX_WAIT_SECONDS` limit on waiting, and at most one question per user in the
    gate or queue. Refusals are 429 with `Retry-After` (queue full, waited too long, or "you
-   already have a question running"), the estimate coming from recent run times. The slot is
+   already have a question running"), the estimate coming from recent run times, and the
+   configured maximum wait (60 s) until there are samples. Also in this step: **refuse to
+   start with more than one worker** (the gate, like the throttle and import lock, is per
+   process): check `WEB_CONCURRENCY` (the variable uvicorn and gunicorn read) at startup,
+   pin `--workers 1` in the Dockerfile command, and test the check. The slot is
    released on any exit. Tests with a `FakeProvider` that blocks: N admitted and the rest
    refused; strict FIFO order; the wait limit; one user cannot fill the queue (fairness);
    release after an exception; and while a question is held in the gate, other routes and the
@@ -558,8 +573,9 @@ application where they can be tested and measured. Steps (branches `mu/3-N-...`,
    (capacity 5, one token per 12 s) and a daily quota stored in the database (`ask_usage`
    table, Alembic `0006`, UTC days, default 200; 0 turns a limit off), both 429 with
    `Retry-After` (the quota's is the time to the next UTC midnight). A cache hit costs a bucket
-   token but no quota. A question refused by the gate or ended by a model outage (503, 504) is
-   not charged. Tests with injected clocks: refill, burst, quota rollover at UTC midnight, the
+   token but no quota. Charging: a question the gate refuses (429) still costs a bucket token,
+   so hammering a full queue is not free, but never costs quota; a model outage (503, 504)
+   costs neither, and its bucket token is given back. Tests with injected clocks: refill, burst, quota rollover at UTC midnight, the
    quota surviving a restart, one user's limits never touching another's, concurrent requests
    unable to spend the same quota twice.
 6. [ ] `mu/3-6-observability`: `queue_wait` in `timings_ms`; one structured log line per
@@ -591,12 +607,17 @@ Decisions (Phase 3), proposed; change any before the step that needs it:
   several workers need to share it.
 - **Rate limits:** bucket 5 and one token per 12 s; 200 questions per UTC day; the same for
   every account, administrators included (an admin who needs more can raise the setting).
+  A gate 429 charges the bucket but not the quota; 503 and 504 charge neither.
+- **Cold-start `Retry-After`** is the configured maximum wait (60 s) until the gate has run-time
+  samples, then an estimate from them.
+- **One worker only:** the app refuses to start with more than one (step 3).
 - **The CLI's `ask` is not gated:** it is one local process and nobody else to wait for.
 
 Not in this phase: the 202 plus polling job API (deferred until step 6's numbers say so),
 streaming (the grounding check needs the finished draft), and a gate shared across processes.
 
-Original checklist (kept for reference; the steps above cover it):
+Original checklist, **superseded** by the steps above (kept for reference; its boxes are not
+maintained):
 
 - [ ] **`LlmGate`.** A semaphore sized from the model server's real parallelism (default 1)
   around `provider.generate`, a small bounded wait queue (2-3 deep), and a maximum wait.
@@ -630,35 +651,56 @@ Original checklist (kept for reference; the steps above cover it):
 
 ### Phase 4: Application lifecycle and API hygiene
 
-- [ ] FastAPI lifespan: build the engine or connection factory once and keep it on
-  `app.state`; delete the per-request `LibraryStore.from_settings`.
-- [ ] **Migrations out of the request path.** Alembic and `l-space migrate` exist from phase
-  0.5. Here: run migrate at deploy time (compose startup) before the app serves, and make the
-  app refuse to serve when the database is not at the current revision.
-- [ ] Pagination on `GET /library/books` (limit/offset or keyset on `(title, id)`) with a
-  maximum page size.
-- [ ] Settings: secret key, database URL, CORS origins, allowed hosts, signup mode, quotas.
-  Secrets only from the environment. Update `.env.example`.
+Already done in Phase 0.5: the engine is built once per process (`get_engine` is cached, so the
+per-request `LibraryStore.from_settings` is a thin wrapper over the shared engine), and
+migrations are out of the request path (`prepare_database` migrates at startup, or with
+`L_SPACE_AUTO_MIGRATE=false` refuses to serve when the schema is out of date). Remaining:
+
+- [ ] **Account data first:** `DELETE /me` (cascades to books, sessions and usage; tested that
+  no row of the user is left) and `GET /me/export` (the user's books as they imported them,
+  plus the account fields, never the password hash).
+- [ ] Pagination on `GET /library/books`: keyset on `(title, public_id)` with a maximum page
+  size. The cursor must not carry the internal integer id, which is never exposed (D5); the
+  per-user-unique `public_id` is the tiebreaker.
+- [ ] Settings: database URL, CORS origins, allowed hosts, signup mode, quotas. Secrets only
+  from the environment. Update `.env.example`. No `secret_key` until something needs one
+  (cookie sessions); bearer tokens are random and stored hashed.
 - [ ] CORS allowlist, security headers, trusted-proxy handling, request-id middleware,
   structured logs. Do not log question text or library contents.
-- [ ] `DELETE /me` (cascades) and `GET /me/export`.
 
 ### Phase 5: Packaging and deployment
 
-- [ ] Postgres service in `compose.yaml` and a Postgres driver. Point the phase 0.5 engine at
-  it and add the dialect-specific pieces (`strpos` substring, upsert, `COLLATE "C"` ordering).
-  Verify the Alembic revisions run on Postgres. **Run the existing differential store tests
-  against both databases** (parametrized fixture). That is what the pure-Python oracle was
-  built for.
-- [ ] Reverse proxy with TLS (for example Caddy), or documented plain-HTTP dev mode.
-- [ ] Split the Dockerfile into a dev/test image and a runtime image (the runtime image
-  currently installs `.[dev]` and copies `tests/` and `evals/`); run as non-root; add a
-  healthcheck; pin the Ollama image tag.
-- [ ] Do not publish Ollama's port 11434 to the host.
-- [ ] Backup instructions for the database volume, using SQLite's online backup
-  (`VACUUM INTO` or the backup API) rather than a plain file copy. Keep the SQLite database on
-  a named Docker volume, not a bind mount.
-- [ ] CI: pytest and ruff, on both databases once Postgres exists.
+Steps, in this order (the first is the risky one and everything else is packaging):
+
+1. [ ] **The differential suite on Postgres, on its own.** Add the Postgres driver and the
+   dialect pieces (`strpos` substring, upsert, `COLLATE "C"` ordering), verify the Alembic
+   revisions run on Postgres, and run the existing store tests against both databases through
+   the parametrized fixture, against a throwaway Postgres (a local container or a CI service),
+   with no change to `compose.yaml` or the deployment. That is what the pure-Python oracle was
+   built for. Include the last-administrator concurrency test (Deferred defects D-2).
+2. [ ] Postgres service in `compose.yaml` and the app pointed at it (`L_SPACE_DATABASE_URL`).
+3. [ ] CI: pytest and ruff on both databases.
+4. [ ] Reverse proxy with TLS (for example Caddy), or a documented plain-HTTP dev mode;
+   `L_SPACE_TRUST_X_FORWARDED_FOR` is turned on here and nowhere else.
+5. [ ] Split the Dockerfile into a dev/test image and a runtime image (the runtime image
+   currently installs `.[dev]` and copies `tests/` and `evals/`); run as non-root; add a
+   healthcheck; pin the Ollama image tag; one worker (Phase 3 step 3).
+6. [ ] Do not publish Ollama's port 11434 to the host.
+7. [ ] Backup instructions for the database volume: SQLite's online backup (`VACUUM INTO` or
+   the backup API) rather than a plain file copy, on a named Docker volume, not a bind mount;
+   `pg_dump` for Postgres.
+
+### Gate: local edits versus import (before any per-book edit API)
+
+Today every column on a book comes from the CSV, so rewriting a changed row loses nothing.
+D7's upsert rewrites the whole row (`data` and the derived columns) from the import. The moment
+anything on a book can be edited locally (`my_rating`, `finished`, a note, a correction to a
+recommendation), the next import would silently overwrite it. **No per-book edit route, and no
+feature that writes to a book outside an import, until import is changed** so it never
+overwrites locally edited columns: keep the user's values in their own storage (for example an
+overlay table keyed by user, book and field, applied when reading) and have import write only
+the imported columns. This also settles what "unchanged" means once overlays exist. Decide the
+design when the first editable field is proposed; this item blocks that work.
 
 ### Phase 6: Frontend (out of scope here)
 
@@ -667,14 +709,44 @@ Notes for whoever builds it: the OpenAPI schema is the contract; auth is bearer-
 
 ---
 
+## Deferred defects
+
+Known limits that were accepted on purpose, each with when it needs fixing. Nothing here is a
+surprise; they are listed so they are not rediscovered.
+
+- **D-1. The login throttle's lock is untested.** Python's GIL hides the race a missing lock in
+  `api/throttle.py` would allow, so no test fails without it. Documented, not asserted. Fix if
+  the throttle ever moves to a table or another process model.
+- **D-2. Last-administrator race on Postgres.** `set_disabled` refuses to disable the only
+  enabled administrator with one conditional UPDATE, which is atomic on SQLite's pool of one.
+  On Postgres two administrators disabling each other at the same instant could both pass;
+  it needs row locks or SERIALIZABLE. Fix in Phase 5 step 1, with a concurrency test.
+- **D-3. Upload CPU is unbounded inside the limits.** The 20 MB, 20,000-row and 1 MB-field
+  limits protect disk and memory, not CPU: a file at the limits is still fully parsed in a
+  worker thread. Fix only if the Phase 3 metrics show it matters (a parse timeout, or a
+  smaller row cap).
+- **D-4. The `Content-Length` early refusal is untested on its own.** `BodyLimitMiddleware`
+  refuses a declared size over the limit before reading, but the byte counter gives the same
+  response, so no test can tell them apart. The early refusal only saves reading the body.
+- **D-5. In-memory state is per process.** The login throttle, the import lock, and (Phase 3)
+  the gate, the rate-limit bucket and the answer cache live in one process's memory. With
+  two workers each would enforce its own limits. Phase 3 step 3 makes the app refuse to
+  start with more than one worker; a shared store (a table or advisory locks) lifts that in
+  the Postgres phase.
+- **D-6. Empty libraries and the CLI.** `UserLibrary.import_books([])` still empties a
+  library by design (the guard is in `ingestion/service.py`, above the store). Anything new
+  that calls the store directly must go through the service.
+
+---
+
 ## 6. Security checklist (cross-cutting)
 
-- [ ] Tenant isolation proven by tests, not by convention (phase 1).
-- [ ] No object is addressed by a guessable id without an ownership check (D5).
-- [ ] Auth required on every route except an explicit public allowlist, enforced by a test.
-- [ ] Upload limits: size, row count, field size, encoding; no server paths in errors.
+- [x] Tenant isolation proven by tests, not by convention (phase 1).
+- [x] No object is addressed by a guessable id without an ownership check (D5).
+- [x] Auth required on every route except an explicit public allowlist, enforced by a test.
+- [x] Upload limits: size, row count, field size, encoding; no server paths in errors.
 - [ ] Rate limits and quotas on login and on `/ask`.
-- [ ] Passwords: argon2, throttled login, hashed and revocable session tokens; CSRF
+- [x] Passwords: argon2, throttled login, hashed and revocable session tokens; CSRF
   protection only if cookie transport is added later.
 - [ ] CORS allowlist; secrets from the environment only; no secrets in the image.
 - [ ] Logs contain no question text, titles or other library content.
@@ -738,10 +810,10 @@ Notes for whoever builds it: the OpenAPI schema is the contract; auth is bearer-
 
 - [ ] Two accounts can register (under the chosen signup policy), import, and ask questions
   without ever seeing each other's data.
-- [ ] Every protected route requires authentication; enforced by a test.
+- [x] Every protected route requires authentication; enforced by a test.
 - [ ] `/ask` cannot be used to exhaust the server: bounded queue, per-user limits, honest
   errors.
-- [ ] A single-user database migrates to multi-user without data loss.
+- [x] A single-user database migrates to multi-user without data loss.
 - [ ] The test suite, including isolation and differential tests, is green.
 - [ ] README and deployment docs describe the multi-user mode.
 
