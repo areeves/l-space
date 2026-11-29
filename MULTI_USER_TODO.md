@@ -410,9 +410,19 @@ check on its new tests:
    `/auth/token`, the docs routes) is a 401 without credentials, enumerated through the app's
    included routers; every other route shows the padlock in the OpenAPI schema; the isolation
    tests now log in through the real route, so the token decides whose library a request sees.
-4. [ ] `mu/2-4-login-throttling`: failed-login limits per username and per client address,
-   429 with `Retry-After`, a successful login does not reset the per-address count; clock
-   injected for tests. See the storage decision below.
+4. [x] `mu/2-4-login-throttling`: `api/throttle.py`. Sliding windows of failed attempts per
+   submitted username (casefolded; counted whether or not the account exists, so a lock reveals
+   nothing) and per client address: 5 and 20 in 15 minutes, settings
+   `L_SPACE_LOGIN_MAX_FAILURES_PER_USER` / `_PER_ADDRESS` / `L_SPACE_LOGIN_WINDOW_SECONDS`. Over a
+   limit `/auth/token` answers 429 with `Retry-After` before checking the password. An attempt
+   is recorded when it starts and taken back on success, so concurrent guesses cannot exceed
+   the limit; refused attempts are not recorded, so waiting always works. A success forgets the
+   account's failures but not the address's other ones. Memory is bounded (`L_SPACE_LOGIN_MAX_TRACKED`).
+   Client address: the connection, or the last `X-Forwarded-For` entry only with
+   `L_SPACE_TRUST_X_FORWARDED_FOR=true`. Known trade-offs: in memory and per process (a table in
+   the Postgres phase), and someone who keeps guessing a name keeps that account's logins refused
+   until they stop (bounded by the address limit). The lock around the counters is not
+   covered by a test: Python's GIL hides the race a missing lock would allow.
 5. [ ] `mu/2-5-account-management`: `require_admin` dependency; `POST /admin/users` (create,
    returns no password), `POST /admin/users/{username}/disable` and `/enable` (disabling also
    revokes sessions), `POST /me/password` (needs the current password, revokes the other

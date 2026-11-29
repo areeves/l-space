@@ -26,6 +26,16 @@ class Settings(BaseSettings):
     # Login sessions end after this many days without use, or this many days after login.
     session_idle_days: float = 7.0
     session_lifetime_days: float = 30.0
+    # Failed-login limits, counted over a sliding window (seconds): per submitted username (whether
+    # or not it exists) and per client address. Over a limit, logins are refused with a 429
+    # without even checking the password. Kept in this process's memory.
+    login_max_failures_per_user: int = 5
+    login_max_failures_per_address: int = 20
+    login_window_seconds: float = 900.0
+    login_max_tracked: int = 10_000  # most usernames and addresses remembered at once
+    # Take the client address from the last entry of X-Forwarded-For. Only turn this on behind a
+    # reverse proxy that sets it: otherwise anyone can write any address there.
+    trust_x_forwarded_for: bool = False
     # /docs, /redoc and /openapi.json. Turn off outside development: they describe every route.
     docs_enabled: bool = True
     # Swagger UI keeps the pasted token across page reloads. Convenient in development, but it
