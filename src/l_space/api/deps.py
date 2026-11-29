@@ -3,6 +3,7 @@
 from fastapi import Depends, HTTPException, Request
 from fastapi.security import OAuth2PasswordBearer
 
+from l_space.api.limits import UserLocks
 from l_space.api.throttle import LoginThrottle
 from l_space.core.settings import Settings, get_settings
 from l_space.library.store import LibraryStore, SessionPolicy, User, UserLibrary
@@ -22,6 +23,10 @@ def get_session_policy(settings: Settings = Depends(get_settings)) -> SessionPol
 
 def get_login_throttle(request: Request) -> LoginThrottle:
     return request.app.state.login_throttle
+
+
+def get_import_locks(request: Request) -> UserLocks:
+    return request.app.state.import_locks
 
 
 def not_authenticated() -> HTTPException:

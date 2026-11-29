@@ -1,15 +1,20 @@
+from datetime import datetime
 from pathlib import Path
 
 from fastapi.testclient import TestClient
 
-from l_space.api.routes import get_library
+from l_space.api.routes import current_user, get_library
 from l_space.library import queries
+from l_space.library.store import User
 from l_space.main import create_app
 
 
 def client_for(store) -> TestClient:
     app = create_app()
     app.dependency_overrides[get_library] = lambda: store
+    app.dependency_overrides[current_user] = lambda: User(
+        id=1, username="tester", is_admin=False, disabled=False, created_at=datetime(2026, 1, 1)
+    )
     return TestClient(app)
 
 
@@ -31,11 +36,14 @@ def test_import_route_reports_what_changed(books, tmp_path):
 
     store = new_library()
     client = client_for(store)
-    sample = str(Path(__file__).parent.parent / "data" / "sample" / "library.csv")
+    sample = Path(__file__).parent.parent / "data" / "sample" / "library.csv"
 
-    first = client.post("/library/import", params={"path": sample}).json()
+    def upload():
+        return client.post("/library/import", files={"file": ("library.csv", sample.read_bytes())})
+
+    first = upload().json()
     assert first == {"added": len(books), "updated": 0, "unchanged": 0, "removed": 0, "total": len(books)}
-    again = client.post("/library/import", params={"path": sample}).json()
+    again = upload().json()
     assert again == {"added": 0, "updated": 0, "unchanged": len(books), "removed": 0, "total": len(books)}
 
 

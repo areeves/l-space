@@ -60,6 +60,12 @@ Importing is an upsert: books are matched by their Audible ID, so re-importing a
 updates changed books in place, leaves identical ones untouched, adds new ones and removes books
 that are no longer in the file. The command prints how many of each.
 
+The file is read and checked completely before anything changes, so a bad file never leaves a
+half-imported library. A file that is not UTF-8 text, is not an ALE export (no `ASIN` and title
+columns) or has a field over 1 MB is refused. So is a file with no books, because that would
+empty your library and is far more likely a wrong or truncated file; `--allow-empty` overrides
+it on purpose. `--user NAME` imports into another account (the default is the first one).
+
 Things the importer deals with, all covered by tests: lengths like `16h 54m `, progress as
 `Finished` or `10h 48m left`, books in several series at once, unnumbered umbrella series
 (`The Cosmere (book )`), decimal and omnibus positions (`book 22.5`, `book 1-7`), role
@@ -118,11 +124,15 @@ never by a database id or an Audible ID:
 | `POST /admin/users`, `POST /admin/users/{username}/disable`, `.../enable` | administrators only |
 | `GET /library/books` | the caller's books (`BookOut`: no database `id`, no `raw` row) |
 | `GET /library/books/{public_id}` | one book; another account's id and an unknown id give the same 404 |
-| `POST /library/import?path=...` | upsert import; returns added / updated / unchanged / removed / total |
+| `POST /library/import` | upload an ALE CSV (multipart field `file`); upsert import; returns added / updated / unchanged / removed / total |
 | `GET /library/narrators`, `GET /library/series-gaps` | aggregates over the caller's books |
 | `POST /ask` | a natural-language question, answered from the caller's books |
 
-The import route still reads a path on the server; step 6 of the plan replaces it with an upload.
+The import route takes an uploaded file and never a path on the server. A body over 20 MB
+(`L_SPACE_MAX_UPLOAD_BYTES`, counted as it arrives) is a 413, a file over 20,000 rows
+(`L_SPACE_MAX_UPLOAD_ROWS`) or one that is not a usable export is a 400 that leaves your library
+as it was (the message never echoes a path or file contents), and a second import by the same
+user while one runs is a 409. In Swagger UI the import route shows a file picker.
 
 ## Asking questions
 
