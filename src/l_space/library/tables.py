@@ -61,6 +61,24 @@ users = Table(
     sqlite_autoincrement=True,
 )
 
+# One row per login. The token itself is never stored, only its SHA-256 (tokens are 256 random
+# bits, so a fast hash is enough), so a copy of the database cannot be replayed as logins.
+# ``expires_at`` is the absolute limit; ``last_used_at`` drives the idle limit.
+sessions = Table(
+    "sessions",
+    metadata,
+    Column("id", Integer, primary_key=True),
+    Column("token_hash", Text, nullable=False, unique=True),
+    Column("user_id", Integer, nullable=False),
+    Column("created_at", DateTime(timezone=True), nullable=False),
+    Column("expires_at", DateTime(timezone=True), nullable=False),
+    Column("last_used_at", DateTime(timezone=True), nullable=False),
+    Column("revoked_at", DateTime(timezone=True)),
+    ForeignKeyConstraint(["user_id"], ["users.id"], ondelete="CASCADE"),
+    Index("idx_sessions_user", "user_id"),
+    sqlite_autoincrement=True,
+)
+
 # REAL is SQLite's 8-byte float; on Postgres it is a 4-byte float, which holds ratings and
 # series positions (halves and whole numbers) exactly.
 books = Table(

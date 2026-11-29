@@ -23,6 +23,9 @@ class Settings(BaseSettings):
     # Name of the account that takes over an existing library when the database first gets users.
     # Only used by that one migration; changing it later has no effect.
     default_owner: str = "owner"
+    # Login sessions end after this many days without use, or this many days after login.
+    session_idle_days: float = 7.0
+    session_lifetime_days: float = 30.0
     ollama_url: str = "http://localhost:11434"
     ollama_model: str = "llama3.2"
     # Optional larger model for routing only. Routing is a short, accuracy-critical call, while
