@@ -80,6 +80,10 @@ class UnknownUser(LookupError):
     """There is no account with this id."""
 
 
+class LastAdmin(ValueError):
+    """The change would leave no enabled administrator."""
+
+
 class LibraryStore(ABC):
     """Accounts, and the way to a user's library."""
 
@@ -95,8 +99,11 @@ class LibraryStore(ABC):
         """The library of ``user_id``. Raises ``UnknownUser`` if there is no such account."""
 
     @abstractmethod
-    def create_user(self, username: str, *, is_admin: bool = False) -> User:
-        """Add an account (it cannot log in until it has a password). Raises ``UsernameTaken``."""
+    def create_user(
+        self, username: str, *, is_admin: bool = False, password_hash: str | None = None
+    ) -> User:
+        """Add an account, with its password hash in the same insert if given (without one it
+        cannot log in yet). Raises ``UsernameTaken``."""
 
     @abstractmethod
     def get_user(self, user_id: int) -> User | None: ...
@@ -114,6 +121,12 @@ class LibraryStore(ABC):
     def password_hash_for(self, user_id: int) -> str | None:
         """The stored hash, or None if the account has no password yet. It is deliberately not
         a field of ``User``, so it cannot end up in a response by accident."""
+
+    @abstractmethod
+    def set_disabled(self, user_id: int, disabled: bool, now: datetime | None = None) -> User:
+        """Disable or enable an account. Disabling also revokes all its sessions, in the same
+        transaction, so enabling the account later does not bring old tokens back. Raises
+        ``UnknownUser``, and ``LastAdmin`` if it would disable the only enabled administrator."""
 
     @abstractmethod
     def create_session(

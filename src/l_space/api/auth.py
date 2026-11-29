@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.security import OAuth2PasswordRequestForm
 from pydantic import BaseModel
 
-from l_space.accounts import authenticate
+from l_space.accounts import authenticate, set_password
 from l_space.api.deps import (
     current_user,
     get_login_throttle,
@@ -15,6 +15,7 @@ from l_space.api.deps import (
     oauth2_scheme,
 )
 from l_space.api.throttle import LoginThrottle, client_address
+from l_space.core.security import PasswordPolicyError, verify_password
 from l_space.core.settings import Settings, get_settings
 from l_space.library.store import LibraryStore, SessionPolicy, User
 
@@ -75,6 +76,42 @@ def logout(
 ) -> Response:
     """End this login. The account's other logins stay valid."""
     store.revoke_session(token)
+    return Response(status_code=204)
+
+
+class PasswordChange(BaseModel):
+    current_password: str
+    new_password: str
+
+
+@router.post("/me/password", status_code=204)
+def change_password(
+    body: PasswordChange,
+    request: Request,
+    user: User = Depends(current_user),
+    token: str = Depends(oauth2_scheme),
+    store: LibraryStore = Depends(get_store),
+    throttle: LoginThrottle = Depends(get_login_throttle),
+    settings: Settings = Depends(get_settings),
+) -> Response:
+    """Change the caller's password. Needs the current one (so a stolen token alone is not
+    enough, and wrong guesses count against the same limits as logins). Every other login of
+    this account is ended; this one stays."""
+    attempt = throttle.begin(user.username, client_address(request, settings))
+    if attempt.refused:
+        raise HTTPException(
+            status_code=429,
+            detail="Too many failed attempts. Try again later.",
+            headers={"Retry-After": str(attempt.retry_after)},
+        )
+    if not verify_password(store.password_hash_for(user.id), body.current_password):
+        raise HTTPException(status_code=403, detail="The current password is incorrect")
+    throttle.succeeded(attempt)
+    try:
+        set_password(store, user.id, body.new_password)
+    except PasswordPolicyError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    store.revoke_all_sessions(user.id, except_token=token)
     return Response(status_code=204)
 
 

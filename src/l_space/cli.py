@@ -9,7 +9,7 @@ import httpx2
 
 from l_space.accounts import set_password
 from l_space.ask.answer import answer_question
-from l_space.core.security import PasswordPolicyError, check_password_policy
+from l_space.core.security import PasswordPolicyError, check_password_policy, hash_password
 from l_space.core.settings import get_settings
 from l_space.ingestion.loaders import load_ale_csv
 from l_space.library.engine import get_engine
@@ -52,10 +52,11 @@ def main() -> None:
     if args.command == "create-user":
         password = _ask_new_password()
         try:
-            user = store.create_user(args.username, is_admin=args.admin)
+            user = store.create_user(
+                args.username, is_admin=args.admin, password_hash=hash_password(password)
+            )
         except (UsernameTaken, ValueError) as exc:
             sys.exit(f"Could not create the account: {exc}")
-        set_password(store, user.id, password)
         print(f"Created {user.username}")
         return
     if args.command == "set-password":

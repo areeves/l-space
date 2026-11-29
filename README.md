@@ -93,6 +93,20 @@ the limit sees real client addresses; otherwise leave it off. Set `L_SPACE_DOCS_
 turn off `/docs`, `/redoc` and `/openapi.json` outside development, and
 `L_SPACE_SWAGGER_PERSIST_AUTHORIZATION=true` to have Swagger UI remember your token.
 
+Administrators (the migrated owner is one) manage accounts over the API; there is no open signup:
+
+```bash
+curl -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"username": "alice", "password": "a long passphrase", "is_admin": false}' \
+  http://localhost:8000/admin/users
+curl -X POST -H "Authorization: Bearer $TOKEN" http://localhost:8000/admin/users/alice/disable
+```
+
+Disabling an account ends all its sessions at once and keeps its books; enabling it allows a new
+login, and the old tokens stay dead. The only enabled administrator cannot be disabled.
+`POST /me/password` changes your own password (it needs the current one, counts wrong guesses
+against the login limits, and ends your other logins).
+
 ### The API
 
 Every route acts on the caller's own library. Books are addressed by an opaque `public_id`,
@@ -100,7 +114,8 @@ never by a database id or an Audible ID:
 
 | Route | |
 | --- | --- |
-| `POST /auth/token`, `POST /auth/logout`, `GET /me` | log in (form), log out, who am I |
+| `POST /auth/token`, `POST /auth/logout`, `GET /me`, `POST /me/password` | log in (form), log out, who am I, change my password |
+| `POST /admin/users`, `POST /admin/users/{username}/disable`, `.../enable` | administrators only |
 | `GET /library/books` | the caller's books (`BookOut`: no database `id`, no `raw` row) |
 | `GET /library/books/{public_id}` | one book; another account's id and an unknown id give the same 404 |
 | `POST /library/import?path=...` | upsert import; returns added / updated / unchanged / removed / total |
