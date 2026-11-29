@@ -26,6 +26,11 @@ class Settings(BaseSettings):
     # Login sessions end after this many days without use, or this many days after login.
     session_idle_days: float = 7.0
     session_lifetime_days: float = 30.0
+    # /docs, /redoc and /openapi.json. Turn off outside development: they describe every route.
+    docs_enabled: bool = True
+    # Swagger UI keeps the pasted token across page reloads. Convenient in development, but it
+    # stores the token in the browser, so it is off unless asked for.
+    swagger_persist_authorization: bool = False
     ollama_url: str = "http://localhost:11434"
     ollama_model: str = "llama3.2"
     # Optional larger model for routing only. Routing is a short, accuracy-critical call, while

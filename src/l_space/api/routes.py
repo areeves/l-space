@@ -5,32 +5,16 @@ import httpx2
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
+from l_space.api.deps import current_user, get_library, get_store  # noqa: F401  (re-exported)
 from l_space.api.schemas import BookOut
 from l_space.ask.answer import Answer, answer_question
 from l_space.core.settings import Settings, get_settings
 from l_space.ingestion.loaders import load_ale_csv
 from l_space.library.filters import BookFilter
-from l_space.library.store import LibraryStore, User, UserLibrary
+from l_space.library.store import UserLibrary
 from l_space.models.provider import ModelProvider, from_settings, router_from_settings
 
 router = APIRouter()
-
-
-def get_store(settings: Settings = Depends(get_settings)) -> LibraryStore:
-    return LibraryStore.from_settings(settings)
-
-
-def current_user(store: LibraryStore = Depends(get_store)) -> User:
-    """Who is making the request. Until login exists (phase 2) that is the default owner; phase 2
-    replaces this body with token authentication, and nothing else needs to change."""
-    return store.default_owner()
-
-
-def get_library(
-    user: User = Depends(current_user), store: LibraryStore = Depends(get_store)
-) -> UserLibrary:
-    """The caller's own library: the only way a route reaches books."""
-    return store.for_user(user.id)
 
 
 def get_provider(settings: Settings = Depends(get_settings)) -> ModelProvider:

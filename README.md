@@ -67,50 +67,42 @@ suffixes in credits (`Jane Doe - translator`), podcasts mixed in with books, and
 store metadata. Ratings in the export are mostly Audible's community average; `My Rating` is
 usually sparse, so recommendations can't lean on it alone.
 
-### Accounts
+### Accounts and login
 
 ```bash
 l-space set-password owner          # the migrated owner has no password until you set one
 l-space create-user alice [--admin] # asks for a password (12 or more characters)
 ```
 
-Passwords are prompted for, never passed as arguments, and stored as argon2id hashes. Login
-over the API comes next, so for now these only prepare the accounts.
+Passwords are prompted for, never passed as arguments, and stored as argon2id hashes. Every
+route except `/health`, `/auth/token` and the docs needs a bearer token:
+
+```bash
+curl -d username=alice -d password=... http://localhost:8000/auth/token   # form-encoded
+curl -H "Authorization: Bearer <access_token>" http://localhost:8000/library/books
+```
+
+In Swagger UI (`/docs`) the Authorize button does the same. A token lasts 30 days, or 7 days
+without use (`L_SPACE_SESSION_LIFETIME_DAYS`, `L_SPACE_SESSION_IDLE_DAYS`); the server keeps
+only a hash of it. `POST /auth/logout` ends one login. Set `L_SPACE_DOCS_ENABLED=false` to
+turn off `/docs`, `/redoc` and `/openapi.json` outside development, and
+`L_SPACE_SWAGGER_PERSIST_AUTHORIZATION=true` to have Swagger UI remember your token.
 
 ### The API
 
-The API acts on one library at a time. Until accounts and login arrive, that is the default
-owner's. Books are addressed by an opaque `public_id`, never by a database id or an Audible ID:
+Every route acts on the caller's own library. Books are addressed by an opaque `public_id`,
+never by a database id or an Audible ID:
 
 | Route | |
 | --- | --- |
+| `POST /auth/token`, `POST /auth/logout`, `GET /me` | log in (form), log out, who am I |
 | `GET /library/books` | the caller's books (`BookOut`: no database `id`, no `raw` row) |
 | `GET /library/books/{public_id}` | one book; another account's id and an unknown id give the same 404 |
 | `POST /library/import?path=...` | upsert import; returns added / updated / unchanged / removed / total |
 | `GET /library/narrators`, `GET /library/series-gaps` | aggregates over the caller's books |
 | `POST /ask` | a natural-language question, answered from the caller's books |
 
-### The database
-
-Storage is SQLAlchemy Core over SQLite (`data/l-space.db` by default; Postgres support is
-planned). The schema lives in `library/tables.py`, and Alembic migrations bring a database to
-it. The app and the CLI migrate on start, so you rarely need to think about it. To do it
-yourself, or to change the schema:
-
-```bash
-l-space migrate                          # create or upgrade the database
-make migration m="describe the change"   # write a migration from edits to library/tables.py
-```
-
-The multi-user schema change (the `users` table, books owned per user) cannot be undone, so copy
-`data/l-space.db` before upgrading an existing library.
-
-Settings (environment variables or `.env`): `L_SPACE_DB_PATH` (SQLite file),
-`L_SPACE_DATABASE_URL` (a full SQLAlchemy URL, wins over the path), `L_SPACE_DB_POOL_TIMEOUT`,
-`L_SPACE_DEFAULT_OWNER` (default `owner`: the account that takes over an existing library the
-first time the database gets users; `l-space migrate --owner NAME` overrides it), and
-`L_SPACE_AUTO_MIGRATE` (default `true`; set `false` to run `l-space migrate` as a separate
-deploy step, in which case the app refuses to start on an out-of-date database).
+The import route still reads a path on the server; step 6 of the plan replaces it with an upload.
 
 ## Asking questions
 
