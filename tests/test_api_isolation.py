@@ -123,7 +123,7 @@ def test_aggregate_routes_are_scoped(api):
 def test_an_import_changes_only_the_callers_library(api):
     _, clients, alice, bob = api
     bob_before = bob.all_books()
-    resp = clients["alice"].post("/library/import", params={"path": str(SAMPLE)})
+    resp = clients["alice"].post("/library/import", files={"file": SAMPLE.read_bytes()})
     assert resp.json()["added"] == 12 and resp.json()["removed"] == 4  # alice's own four are gone
     assert bob.all_books() == bob_before  # ids and public ids included
     assert len(alice.all_books()) == 12
@@ -149,7 +149,7 @@ def test_without_a_token_there_is_no_library(two_users):
     app.dependency_overrides[get_store] = lambda: store
     client = TestClient(app)
     assert client.get("/library/books").status_code == 401
-    assert client.post("/library/import", params={"path": str(SAMPLE)}).status_code == 401
+    assert client.post("/library/import", files={"file": b"x"}).status_code == 401
 
 
 def test_one_users_token_never_opens_another_users_library(two_users):

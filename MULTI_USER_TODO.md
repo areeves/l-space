@@ -283,8 +283,8 @@ dependency returns it. Steps (branches `mu/1-N-...`, PRs with `multi-user` as ba
    derived columns and child rows re-derived), identical rows not touched, missing books
    deleted, all in one transaction; `replace_all` removed; the CLI prints the summary and
    `POST /library/import` returns the counts (and `total`). Unchanged means the stored blob is
-   byte-identical to the new one. Known: an empty import still empties the library, as
-   replace-all did; revisit with the Phase 2 upload endpoint (a guard or a confirmation).
+   byte-identical to the new one. An empty import emptied the library, as
+   replace-all did; fixed in Phase 2 step 6 (the guard).
 4. [x] `mu/1-4-tenancy-schema`: Alembic `0002`: `users` (`username` as typed, unique
    casefolded `username_cf`, nullable `password_hash`, `created_at`, `is_admin`, `disabled`),
    `books.user_id` (FK, cascade) and `books.public_id`, and `UNIQUE(user_id, source_id)` /
@@ -436,14 +436,22 @@ check on its new tests:
    file database. Known: on Postgres two administrators disabling each other at once would need
    row locks or SERIALIZABLE (Postgres phase); there is no list-users route yet, and admin
    password reset is left to the CLI's `set-password`.
-6. [ ] `mu/2-6-upload-import`: `POST /library/import` takes a multipart file and the path
-   parameter goes away (the CLI keeps `import PATH [--user NAME]`). Size cap enforced while
-   streaming to a temp file, row cap, UTF-8 (with BOM) check, CSV field-size limit passed to
-   the loader instead of `csv.field_size_limit(10**9)` at import time, errors that never echo
-   a server path, one import at a time per user (a second gets 409), and the empty-import
-   guard. Tests: oversized, non-CSV, wrong-encoding and empty uploads each leave the library
-   untouched; concurrent imports for one user serialize and for two users both succeed (D8).
-
+6. [x] `mu/2-6-upload-import`: `POST /library/import` takes a multipart `file` and no path. The
+   file is read and validated completely (`ingestion/service.py`, `read_ale_books`) before the
+   store is touched, so every failure leaves the library as it was: not UTF-8 (BOM accepted),
+   not an ALE export (needs `ASIN` and a title column), a field over 1 MB, over the row cap
+   (`L_SPACE_MAX_UPLOAD_ROWS`, 20,000, counting invalid rows too), or no books (the empty-import
+   guard; `--allow-empty` on the CLI) are all 400s with messages that never echo a path or the
+   file. `BodyLimitMiddleware` counts the body as it arrives (a multipart upload is otherwise
+   received in full before the route runs, and `Content-Length` can be missing or false) and
+   answers 413 over `L_SPACE_MAX_UPLOAD_BYTES` (20 MB), for that route only. One import at a
+   time per user (`UserLocks`, a second gets 409; another user is unaffected); in memory, so
+   per process (an advisory lock in the Postgres phase). The CLI keeps `import PATH` and gains
+   `--user NAME` and `--allow-empty`. Deviation from the plan: the csv module's field-size
+   limit is process-wide and cannot be passed to a reader, so it stays set once in the loader,
+   but at 1 MB instead of 10**9. Known: `Content-Length` over the limit is refused before
+   reading, but no test can tell that from the counting alone (same response); the 413 and
+   the row cap protect the server's disk and memory, not its CPU (a 20 MB file is still parsed).
 Decisions (Phase 2), proposed; change any before the step that needs it:
 
 - **Signup (D3 leaves it open):** admin-created accounts only, via `POST /admin/users` and the

@@ -40,3 +40,13 @@ class BookOut(BaseModel):
         if book.public_id is None:
             raise ValueError("Only books read from a library have a public id")
         return cls(**book.model_dump(include=set(cls.model_fields)))
+
+
+class ImportOut(BaseModel):
+    """What an import did to the caller's library."""
+
+    added: int
+    updated: int
+    unchanged: int
+    removed: int
+    total: int

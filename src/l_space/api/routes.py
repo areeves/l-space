@@ -1,17 +1,24 @@
+import io
 from dataclasses import asdict
-from pathlib import Path
 
 import httpx2
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, UploadFile
 from pydantic import BaseModel, Field
 
-from l_space.api.deps import current_user, get_library, get_store  # noqa: F401  (re-exported)
-from l_space.api.schemas import BookOut
+from l_space.api.deps import (  # noqa: F401  (current_user, get_library, get_store re-exported)
+    current_user,
+    get_import_locks,
+    get_library,
+    get_store,
+)
+from l_space.api.limits import UserLocks
+from l_space.api.schemas import BookOut, ImportOut
 from l_space.ask.answer import Answer, answer_question
 from l_space.core.settings import Settings, get_settings
-from l_space.ingestion.loaders import load_ale_csv
+from l_space.ingestion.loaders import InvalidLibraryFile
+from l_space.ingestion.service import import_ale_file
 from l_space.library.filters import BookFilter
-from l_space.library.store import UserLibrary
+from l_space.library.store import User, UserLibrary
 from l_space.models.provider import ModelProvider, from_settings, router_from_settings
 
 router = APIRouter()
@@ -36,13 +43,30 @@ def health() -> dict[str, str]:
     return {"status": "ok"}
 
 
-@router.post("/library/import")
-def import_library(path: str, library: UserLibrary = Depends(get_library)) -> dict[str, int]:
-    csv_path = Path(path)
-    if not csv_path.is_file():
-        raise HTTPException(status_code=404, detail=f"No such file: {path}")
-    result = library.import_books(load_ale_csv(csv_path))
-    return {**asdict(result), "total": result.total}
+@router.post("/library/import", response_model=ImportOut)
+def import_library(
+    file: UploadFile,
+    user: User = Depends(current_user),
+    library: UserLibrary = Depends(get_library),
+    locks: UserLocks = Depends(get_import_locks),
+    settings: Settings = Depends(get_settings),
+) -> ImportOut:
+    """Replace the caller's library with an uploaded ALE CSV export (adds, updates and removes
+    books to match it). The file is checked completely before anything changes: a file that is
+    not UTF-8 text, not an ALE export, too long or empty is a 400 and leaves the library as it
+    was. Bodies over the size limit are a 413; a second import by the same user while one runs
+    is a 409."""
+    with locks.try_hold(user.id) as free:
+        if not free:
+            raise HTTPException(status_code=409, detail="An import is already running")
+        text = io.TextIOWrapper(file.file, encoding="utf-8-sig", newline="")
+        try:
+            result = import_ale_file(library, text, max_rows=settings.max_upload_rows)
+        except InvalidLibraryFile as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        finally:
+            text.detach()  # the upload's own cleanup closes the file, not this wrapper
+    return ImportOut(**asdict(result), total=result.total)
 
 
 @router.get("/library/books", response_model=list[BookOut])

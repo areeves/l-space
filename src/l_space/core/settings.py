@@ -36,6 +36,9 @@ class Settings(BaseSettings):
     # Take the client address from the last entry of X-Forwarded-For. Only turn this on behind a
     # reverse proxy that sets it: otherwise anyone can write any address there.
     trust_x_forwarded_for: bool = False
+    # Limits on an uploaded library file (POST /library/import). The CLI has none.
+    max_upload_bytes: int = 20 * 1024 * 1024
+    max_upload_rows: int = 20_000
     # /docs, /redoc and /openapi.json. Turn off outside development: they describe every route.
     docs_enabled: bool = True
     # Swagger UI keeps the pasted token across page reloads. Convenient in development, but it
