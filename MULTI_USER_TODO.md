@@ -513,6 +513,91 @@ Original checklist (kept for reference; the steps above cover it):
 
 ### Phase 3: Gate the model
 
+Today `POST /ask` runs `answer_question` in a threadpool worker, and one question makes two
+model calls (the router writes a plan, the writer drafts the answer) with a single 300 s
+timeout. Nothing limits how many run at once, so on one model server they would queue invisibly
+inside Ollama and every user would see the slowest wait. This phase puts the limits in the
+application where they can be tested and measured. Steps (branches `mu/3-N-...`, PRs with
+`multi-user` as base); each ends with the suite green and a mutation check:
+
+1. [ ] `mu/3-1-ask-service`: the one entry point. `ask/service.py` with `AskService.run(user_id,
+   library, question) -> Answer` (providers injected; no gate yet), so the cache, gate and a
+   later job worker all wrap one function. Provider failures become a domain
+   `ModelUnavailable` (the route maps it to 503; `answer_question` already degrades a writer
+   failure to the rendered rows). The route and the CLI call the service. No behaviour change;
+   the existing tests must pass untouched, which is the check.
+2. [ ] `mu/3-2-provider-timeouts`: one shared `httpx2.Client` per provider (connection reuse),
+   separate connect and read timeouts (`L_SPACE_OLLAMA_CONNECT_TIMEOUT`, `..._TIMEOUT`), a
+   read timeout answered as 504 "the model took too long" and a refused connection as 503,
+   `keep_alive` so the model stays loaded, and a warm-up call at startup in a background thread
+   (failure is logged, never fatal; `L_SPACE_WARM_MODEL=false` turns it off, and tests do).
+   Tests with a stub HTTP server: each timeout fires at its own limit, the two error classes
+   map to their statuses, startup does not wait for the model.
+3. [ ] `mu/3-3-llm-gate`: `LlmGate` in the service. One slot covers a whole `/ask` (router and
+   writer together), so a question is not queued twice. `L_SPACE_LLM_PARALLELISM` slots
+   (default 1), a FIFO wait queue at most `L_SPACE_LLM_QUEUE_DEPTH` deep (default 3), a
+   `L_SPACE_LLM_MAX_WAIT_SECONDS` limit on waiting, and at most one question per user in the
+   gate or queue. Refusals are 429 with `Retry-After` (queue full, waited too long, or "you
+   already have a question running"), the estimate coming from recent run times. The slot is
+   released on any exit. Tests with a `FakeProvider` that blocks: N admitted and the rest
+   refused; strict FIFO order; the wait limit; one user cannot fill the queue (fairness);
+   release after an exception; and while a question is held in the gate, other routes and the
+   database still answer (no connection is held across the wait or the model call; D8).
+4. [ ] `mu/3-4-answer-cache`: `users.library_version` (Alembic `0005`), bumped inside
+   `import_books` in the same transaction and only when something was added, updated or
+   removed (D7), so re-importing an identical file keeps every cached answer. An in-memory LRU
+   keyed `(user_id, library_version, normalized question, writer model, router model)`,
+   checked before the gate, so a hit never queues. Cached: grounded answers, abstentions and
+   zero-result answers. Not cached: router errors, any fallback from a failed or empty model
+   reply, and answers whose draft failed grounding (a retry may do better, and a bad answer
+   should not live for a day). Answers carry `cached: true` and their timings. Tests: a hit
+   skips the model (a provider that fails if called); a changed import invalidates and an
+   unchanged one does not; two users asking the same words never share an entry; a different
+   model setting does not reuse an entry; every non-cached case above.
+5. [ ] `mu/3-5-rate-limits`: before the gate and the cache. An in-memory token bucket per user
+   (capacity 5, one token per 12 s) and a daily quota stored in the database (`ask_usage`
+   table, Alembic `0006`, UTC days, default 200; 0 turns a limit off), both 429 with
+   `Retry-After` (the quota's is the time to the next UTC midnight). A cache hit costs a bucket
+   token but no quota. A question refused by the gate or ended by a model outage (503, 504) is
+   not charged. Tests with injected clocks: refill, burst, quota rollover at UTC midnight, the
+   quota surviving a restart, one user's limits never touching another's, concurrent requests
+   unable to spend the same quota twice.
+6. [ ] `mu/3-6-observability`: `queue_wait` in `timings_ms`; one structured log line per
+   question (user id, queue depth at entry, wait, total, outcome, cached); in-memory counters
+   (asked, cached, each 429 reason, 503, 504) and a ring of the last 1000 latencies; admin-only
+   `GET /admin/metrics` with the counters and p50/p95 of wait and total. This is the data the
+   deferred job API (D4) decision needs.
+
+Decisions (Phase 3), proposed; change any before the step that needs it:
+
+- **Where the slot is held:** one slot per `/ask`, across the router and writer calls, not
+  one per model call. Questions finish in order instead of interleaving, and nobody is queued
+  twice.
+- **Defaults sized to your machine:** 1 slot, queue depth 3, maximum wait 60 s. At the ~18 s a
+  question takes on your CPU, a full queue is about a minute for the last in line, so that
+  is the longest anyone waits before a 429; on faster hardware raise parallelism, not depth.
+- **Which status for which refusal:** 429 for queue full, waited too long, a second question
+  from the same user, and both rate limits; the detail text says which. 503 means the model
+  backend refused the connection, 504 that it did not answer in time.
+- **Sync routes stay.** The plan listed an async rewrite with `httpx2.AsyncClient`. With a
+  bounded gate at most slots plus queue depth threads can be blocked on the model (4 by
+  default) out of the threadpool's 40, so other routes are never starved. The async rewrite
+  would touch the whole pipeline and the store for no measurable gain; revisit only if step 6
+  shows threadpool pressure.
+- **Read timeout 120 s** (down from 300 s), connect timeout 5 s, with the warm-up call making
+  a cold model load the exception rather than the rule.
+- **Cache in memory, per process** (1000 entries, LRU), like the login throttle: answers are
+  derived data and losing them on restart costs only time. The Postgres phase can move it if
+  several workers need to share it.
+- **Rate limits:** bucket 5 and one token per 12 s; 200 questions per UTC day; the same for
+  every account, administrators included (an admin who needs more can raise the setting).
+- **The CLI's `ask` is not gated:** it is one local process and nobody else to wait for.
+
+Not in this phase: the 202 plus polling job API (deferred until step 6's numbers say so),
+streaming (the grounding check needs the finished draft), and a gate shared across processes.
+
+Original checklist (kept for reference; the steps above cover it):
+
 - [ ] **`LlmGate`.** A semaphore sized from the model server's real parallelism (default 1)
   around `provider.generate`, a small bounded wait queue (2-3 deep), and a maximum wait.
   Overflow returns 429 with `Retry-After`. At most one in-flight `/ask` per user, so one user
