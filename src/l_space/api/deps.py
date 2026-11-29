@@ -43,6 +43,13 @@ def current_user(
     return user
 
 
+def require_admin(user: User = Depends(current_user)) -> User:
+    """The caller, who must be an administrator (403 otherwise)."""
+    if not user.is_admin:
+        raise HTTPException(status_code=403, detail="Administrators only")
+    return user
+
+
 def get_library(
     user: User = Depends(current_user), store: LibraryStore = Depends(get_store)
 ) -> UserLibrary:

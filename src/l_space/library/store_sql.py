@@ -29,6 +29,7 @@ from sqlalchemy import (
     insert,
     or_,
     select,
+    true,
     update,
 )
 from sqlalchemy.exc import IntegrityError
@@ -41,6 +42,7 @@ from l_space.library.filters import BookFilter
 from l_space.library.models import Book
 from l_space.library.store import (
     ImportResult,
+    LastAdmin,
     LibraryStore,
     NewSession,
     SessionPolicy,
@@ -294,7 +296,9 @@ class SqlLibraryStore(LibraryStore):
             raise UnknownUser(user_id)
         return SqlUserLibrary(self.engine, user_id)
 
-    def create_user(self, username: str, *, is_admin: bool = False) -> User:
+    def create_user(
+        self, username: str, *, is_admin: bool = False, password_hash: str | None = None
+    ) -> User:
         name = username.strip()
         if not name:
             raise ValueError("A username can't be blank")
@@ -304,6 +308,7 @@ class SqlLibraryStore(LibraryStore):
             "created_at": datetime.now(UTC),
             "is_admin": is_admin,
             "disabled": False,
+            "password_hash": password_hash,
         }
         try:
             with self.engine.begin() as conn:
@@ -317,6 +322,38 @@ class SqlLibraryStore(LibraryStore):
 
     def find_user(self, username: str) -> User | None:
         return self._one(tables.users.c.username_cf == username.strip().casefold())
+
+    def set_disabled(self, user_id: int, disabled: bool, now: datetime | None = None) -> User:
+        u, s = tables.users, tables.sessions
+        with self.engine.begin() as conn:
+            where = [u.c.id == user_id]
+            if disabled:
+                # One conditional UPDATE, so the "last administrator" check and the change cannot
+                # be separated by another request. (On Postgres two administrators disabling each
+                # other at once still need row locks or SERIALIZABLE: Postgres phase.)
+                other_admin = u.alias("other")
+                where.append(
+                    or_(
+                        u.c.is_admin == false(),
+                        exists().where(
+                            other_admin.c.is_admin == true(),
+                            other_admin.c.disabled == false(),
+                            other_admin.c.id != user_id,
+                        ),
+                    )
+                )
+            changed = conn.execute(update(u).where(*where).values(disabled=disabled))
+            if changed.rowcount == 0:
+                if conn.execute(select(u.c.id).where(u.c.id == user_id)).first() is None:
+                    raise UnknownUser(user_id)
+                raise LastAdmin(user_id)
+            if disabled:
+                conn.execute(
+                    update(s)
+                    .where(s.c.user_id == user_id, s.c.revoked_at.is_(None))
+                    .values(revoked_at=now or _utcnow())
+                )
+        return self.get_user(user_id)  # type: ignore[return-value]
 
     def set_password_hash(self, user_id: int, password_hash: str) -> None:
         with self.engine.begin() as conn:

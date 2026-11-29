@@ -423,11 +423,19 @@ check on its new tests:
    the Postgres phase), and someone who keeps guessing a name keeps that account's logins refused
    until they stop (bounded by the address limit). The lock around the counters is not
    covered by a test: Python's GIL hides the race a missing lock would allow.
-5. [ ] `mu/2-5-account-management`: `require_admin` dependency; `POST /admin/users` (create,
-   returns no password), `POST /admin/users/{username}/disable` and `/enable` (disabling also
-   revokes sessions), `POST /me/password` (needs the current password, revokes the other
-   sessions). Tests: a non-admin gets 403 on `/admin/*`; concurrent creation of one username
-   gives exactly one account (D8); the last admin cannot disable themselves.
+5. [x] `mu/2-5-account-management`: `require_admin` (403) as a dependency of the whole
+   `/admin` router; `POST /admin/users` (username 1 to 64 characters after trimming; the password
+   hash goes into the same insert as the account, so there is never an account with no password
+   by accident; 409 for a taken name ignoring case; 422 for a weak password), `POST
+   /admin/users/{username}/disable` and `/enable`. `set_disabled` on the store is one
+   conditional UPDATE that refuses to disable the only enabled administrator (`LastAdmin`,
+   a 409) and revokes the account's sessions in the same transaction, so enabling does not
+   bring old tokens back. `POST /me/password` needs the current password, goes through the
+   login throttle (a stolen token cannot guess it), ends the account's other sessions and keeps
+   the current one. Tests include eight threads creating one username (exactly one 201) on a
+   file database. Known: on Postgres two administrators disabling each other at once would need
+   row locks or SERIALIZABLE (Postgres phase); there is no list-users route yet, and admin
+   password reset is left to the CLI's `set-password`.
 6. [ ] `mu/2-6-upload-import`: `POST /library/import` takes a multipart file and the path
    parameter goes away (the CLI keeps `import PATH [--user NAME]`). Size cap enforced while
    streaming to a temp file, row cap, UTF-8 (with BOM) check, CSV field-size limit passed to
