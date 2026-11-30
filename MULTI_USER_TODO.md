@@ -531,12 +531,15 @@ inside Ollama and every user would see the slowest wait. This phase puts the lim
 application where they can be tested and measured. Steps (branches `mu/3-N-...`, PRs with
 `multi-user` as base); each ends with the suite green and a mutation check:
 
-1. [ ] `mu/3-1-ask-service`: the one entry point. `ask/service.py` with `AskService.run(user_id,
-   library, question) -> Answer` (providers injected; no gate yet), so the cache, gate and a
-   later job worker all wrap one function. Provider failures become a domain
-   `ModelUnavailable` (the route maps it to 503; `answer_question` already degrades a writer
-   failure to the rendered rows). The route and the CLI call the service. No behaviour change;
-   the existing tests must pass untouched, which is the check.
+1. [x] `mu/3-1-ask-service`: the one entry point. `ask/service.py`: `AskService(provider,
+   router).run(user_id, library, question)` checks for an empty library (`EmptyLibrary`, a 409
+   on the route), runs the pipeline, and turns a backend failure (`httpx2.HTTPError`) into
+   `ModelUnavailable` carrying the error's name (a 503). Other exceptions pass through
+   undisguised, and a writer outage alone still degrades to the rendered rows. The route
+   (through a `get_ask_service` dependency, so the cache and gate can wrap it) and the CLI
+   both call it; the eval harness still calls `answer_question` directly because it measures
+   the pipeline, not the service. `user_id` is unused until the cache, gate and limits need it.
+   No behaviour change: the 603 existing tests pass untouched, which was the check.
 2. [ ] `mu/3-2-provider-timeouts`: one shared `httpx2.Client` per provider (connection reuse),
    separate connect and read timeouts (`L_SPACE_OLLAMA_CONNECT_TIMEOUT`, `..._TIMEOUT`), a
    read timeout answered as 504 "the model took too long" and a refused connection as 503,

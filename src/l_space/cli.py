@@ -5,10 +5,8 @@ import getpass
 import sys
 from pathlib import Path
 
-import httpx2
-
 from l_space.accounts import set_password
-from l_space.ask.answer import answer_question
+from l_space.ask.service import AskService, EmptyLibrary, ModelUnavailable
 from l_space.core.security import PasswordPolicyError, check_password_policy, hash_password
 from l_space.core.settings import get_settings
 from l_space.ingestion.loaders import InvalidLibraryFile
@@ -92,15 +90,14 @@ def main() -> None:
         return
     library = store.for_user(store.default_owner().id)  # the other commands use the first account
     if args.command == "ask":
-        if library.count_books() == 0:
-            sys.exit("The library is empty. Run: l-space import <csv>")
+        writer = from_settings(settings)
+        service = AskService(writer, router_from_settings(settings, writer))
         try:
-            writer = from_settings(settings)
-            answer = answer_question(
-                args.question, library, writer, router_from_settings(settings, writer)
-            )
-        except httpx2.HTTPError as exc:
-            sys.exit(f"Could not reach the language model at {settings.ollama_url}: {exc}")
+            answer = service.run(library.user_id, library, args.question)
+        except EmptyLibrary:
+            sys.exit("The library is empty. Run: l-space import <csv>")
+        except ModelUnavailable as exc:
+            sys.exit(f"Could not reach the language model at {settings.ollama_url}: {exc.__cause__}")
         print(answer.text)
         if args.show_plan:
             print("\n--- plan ---")
