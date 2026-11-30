@@ -1,4 +1,5 @@
 import logging
+import threading
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
@@ -13,15 +14,42 @@ from l_space.api.throttle import LoginThrottle
 from l_space.core.settings import get_settings
 from l_space.library.migrate import prepare_database
 from l_space.library.store import LibraryStore, SessionPolicy
+from l_space.models.provider import from_settings, router_from_settings
+
+log = logging.getLogger(__name__)
 
 
 @asynccontextmanager
-async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
+async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     settings = get_settings()
     prepare_database(settings)
     # Housekeeping: sessions that can never work again are only clutter.
     LibraryStore.from_settings(settings).purge_sessions(SessionPolicy.from_settings(settings))
+    app.state.warmup = start_warmup(settings, app.state.writer, app.state.router)
     yield
+    for provider in {id(p): p for p in (app.state.writer, app.state.router)}.values():
+        close = getattr(provider, "close", None)
+        if close:
+            close()
+
+
+def start_warmup(settings, writer, router) -> threading.Thread | None:
+    """Load the models in a background thread, so startup never waits for them and a model that
+    is down or missing is logged, not fatal. Returns the thread (None when turned off)."""
+    if not settings.warm_model:
+        return None
+
+    def warm() -> None:
+        for provider in {id(p): p for p in (writer, router)}.values():
+            try:
+                provider.warm()
+                log.info("Warmed model %s", provider.model)
+            except Exception as exc:  # noqa: BLE001 - any failure is only worth a warning
+                log.warning("Could not warm the model (%s: %s)", type(exc).__name__, exc)
+
+    thread = threading.Thread(target=warm, name="model-warmup", daemon=True)
+    thread.start()
+    return thread
 
 
 def create_app() -> FastAPI:
@@ -39,6 +67,8 @@ def create_app() -> FastAPI:
             {"persistAuthorization": True} if settings.swagger_persist_authorization else None
         ),
     )
+    app.state.writer = from_settings(settings)
+    app.state.router = router_from_settings(settings, app.state.writer)
     app.state.login_throttle = LoginThrottle.from_settings(settings)
     app.state.import_locks = UserLocks()
     app.add_middleware(

@@ -1,8 +1,13 @@
+import os
 from pathlib import Path
+
+os.environ.setdefault("L_SPACE_WARM_MODEL", "false")  # tests never start a real warm-up
 
 import pytest
 
 from l_space.ingestion.loaders import load_ale_csv
+
+os.environ.setdefault("L_SPACE_WARM_MODEL", "false")  # tests never start a real warm-up
 
 SAMPLE = Path(__file__).parent.parent / "data" / "sample" / "library.csv"
 

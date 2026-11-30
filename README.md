@@ -171,6 +171,12 @@ In the evals a 3B router (`llama3.2`) misrouted about one answerable question in
 roughly 4 s more per question and about 5 GB more RAM (details in `evals/README.md`).
 `make pull-model` pulls the router model too when that variable is set.
 
+The server loads the models in the background at startup (`L_SPACE_WARM_MODEL`) and asks Ollama
+to keep them loaded for 30 minutes (`L_SPACE_OLLAMA_KEEP_ALIVE`), so the first question is not
+the slow one. Waiting for the connection is limited to 5 s (`L_SPACE_OLLAMA_CONNECT_TIMEOUT`)
+and the model may stay silent for 120 s (`L_SPACE_OLLAMA_TIMEOUT`). A refused connection is
+a 503 and a model that takes too long is a 504 on `POST /ask`.
+
 `--show-plan` prints the plan, whether the draft passed the check, and timings. Recommendation
 and "what happens in this book" questions are deliberately `unsupported` for now.
 

@@ -49,8 +49,16 @@ class Settings(BaseSettings):
     # Optional larger model for routing only. Routing is a short, accuracy-critical call, while
     # writing is the slow one, so a bigger router costs far less than a bigger writer.
     ollama_router_model: str | None = None
-    # Generous by default: a first request on CPU has to load the model.
-    ollama_timeout: float = 300.0
+    # How long to wait for the connection, and for the model to answer once connected (the
+    # longest silence allowed, in seconds). A cold model load can take a while on CPU, which is
+    # what the startup warm-up is for, so the read timeout can stay moderate.
+    ollama_connect_timeout: float = 5.0
+    ollama_timeout: float = 120.0
+    # How long Ollama keeps a model in memory after a request (its own default is 5 minutes).
+    # Empty means: leave it to the server.
+    ollama_keep_alive: str = "30m"
+    # Load the models in the background at startup so the first question is not the slow one.
+    warm_model: bool = True
     log_level: str = "INFO"
 
     def sqlalchemy_url(self) -> URL:
