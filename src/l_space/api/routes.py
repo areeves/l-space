@@ -1,7 +1,6 @@
 import io
 from dataclasses import asdict
 
-import httpx2
 from fastapi import APIRouter, Depends, HTTPException, UploadFile
 from pydantic import BaseModel, Field
 
@@ -13,7 +12,8 @@ from l_space.api.deps import (  # noqa: F401  (current_user, get_library, get_st
 )
 from l_space.api.limits import UserLocks
 from l_space.api.schemas import BookOut, ImportOut
-from l_space.ask.answer import Answer, answer_question
+from l_space.ask.answer import Answer
+from l_space.ask.service import AskService, EmptyLibrary, ModelUnavailable
 from l_space.core.settings import Settings, get_settings
 from l_space.ingestion.loaders import InvalidLibraryFile
 from l_space.ingestion.service import import_ale_file
@@ -93,18 +93,26 @@ def series_gaps(library: UserLibrary = Depends(get_library)):
     return library.series_gaps()
 
 
+def get_ask_service(
+    provider: ModelProvider = Depends(get_provider),
+    router_provider: ModelProvider = Depends(get_router_provider),
+) -> AskService:
+    return AskService(provider, router_provider)
+
+
 @router.post("/ask", response_model=Answer)
 def ask(
     body: AskRequest,
     library: UserLibrary = Depends(get_library),
-    provider: ModelProvider = Depends(get_provider),
-    router_provider: ModelProvider = Depends(get_router_provider),
+    service: AskService = Depends(get_ask_service),
 ) -> Answer:
-    if library.count_books() == 0:
-        raise HTTPException(status_code=409, detail="The library is empty. Import a CSV first.")
     try:
-        return answer_question(body.question, library, provider, router_provider)
-    except httpx2.HTTPError as exc:
+        return service.run(library.user_id, library, body.question)
+    except EmptyLibrary as exc:
         raise HTTPException(
-            status_code=503, detail=f"Language model backend unavailable ({type(exc).__name__})."
+            status_code=409, detail="The library is empty. Import a CSV first."
+        ) from exc
+    except ModelUnavailable as exc:
+        raise HTTPException(
+            status_code=503, detail=f"Language model backend unavailable ({exc.reason})."
         ) from exc
