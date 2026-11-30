@@ -1,7 +1,7 @@
 import io
 from dataclasses import asdict
 
-from fastapi import APIRouter, Depends, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, HTTPException, Request, UploadFile
 from pydantic import BaseModel, Field
 
 from l_space.api.deps import (  # noqa: F401  (current_user, get_library, get_store re-exported)
@@ -13,25 +13,29 @@ from l_space.api.deps import (  # noqa: F401  (current_user, get_library, get_st
 from l_space.api.limits import UserLocks
 from l_space.api.schemas import BookOut, ImportOut
 from l_space.ask.answer import Answer
-from l_space.ask.service import AskService, EmptyLibrary, ModelUnavailable
+from l_space.ask.service import AskService, EmptyLibrary, ModelTimedOut, ModelUnavailable
 from l_space.core.settings import Settings, get_settings
 from l_space.ingestion.loaders import InvalidLibraryFile
 from l_space.ingestion.service import import_ale_file
 from l_space.library.filters import BookFilter
 from l_space.library.store import User, UserLibrary
-from l_space.models.provider import ModelProvider, from_settings, router_from_settings
+from l_space.models.provider import ModelProvider
 
 router = APIRouter()
 
 
-def get_provider(settings: Settings = Depends(get_settings)) -> ModelProvider:
-    return from_settings(settings)
+def get_provider(request: Request) -> ModelProvider:
+    """The writer model, one shared client for the whole app (built in ``create_app``)."""
+    return request.app.state.writer
 
 
 def get_router_provider(
-    provider: ModelProvider = Depends(get_provider), settings: Settings = Depends(get_settings)
+    request: Request, provider: ModelProvider = Depends(get_provider)
 ) -> ModelProvider:
-    return router_from_settings(settings, provider)
+    """The router model: the writer itself (whatever ``get_provider`` gave) unless a separate
+    router model is configured."""
+    router = request.app.state.router
+    return provider if router is request.app.state.writer else router
 
 
 class AskRequest(BaseModel):
@@ -111,6 +115,10 @@ def ask(
     except EmptyLibrary as exc:
         raise HTTPException(
             status_code=409, detail="The library is empty. Import a CSV first."
+        ) from exc
+    except ModelTimedOut as exc:
+        raise HTTPException(
+            status_code=504, detail=f"The language model took too long to answer ({exc.reason})."
         ) from exc
     except ModelUnavailable as exc:
         raise HTTPException(

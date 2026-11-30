@@ -28,6 +28,10 @@ class ModelUnavailable(RuntimeError):
         self.__cause__ = cause
 
 
+class ModelTimedOut(ModelUnavailable):
+    """The model accepted the request but did not answer within the read timeout."""
+
+
 class AskService:
     """Answers questions about one user's library with a writer and (optionally) a router model."""
 
@@ -38,8 +42,8 @@ class AskService:
     def run(self, user_id: int, library: UserLibrary, question: str) -> Answer:
         """Answer ``question`` from ``library``, which belongs to ``user_id``.
 
-        Raises ``EmptyLibrary`` for a library with no books and ``ModelUnavailable`` when the
-        model backend fails outright. (A writer outage alone is not an error: the pipeline falls
+        Raises ``EmptyLibrary`` for a library with no books, ``ModelTimedOut`` when the model
+        took too long to answer, and ``ModelUnavailable`` when the backend fails otherwise. (A writer outage alone is not an error: the pipeline falls
         back to the plain rendered rows.) ``user_id`` is not used yet; it is the key the cache,
         the gate and the rate limits will need.
         """
@@ -47,5 +51,7 @@ class AskService:
             raise EmptyLibrary("The library is empty")
         try:
             return answer_question(question, library, self.provider, self.router)
+        except httpx2.ReadTimeout as exc:
+            raise ModelTimedOut(type(exc).__name__, exc) from exc
         except httpx2.HTTPError as exc:
             raise ModelUnavailable(type(exc).__name__, exc) from exc

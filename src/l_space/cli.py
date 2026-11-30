@@ -6,7 +6,7 @@ import sys
 from pathlib import Path
 
 from l_space.accounts import set_password
-from l_space.ask.service import AskService, EmptyLibrary, ModelUnavailable
+from l_space.ask.service import AskService, EmptyLibrary, ModelTimedOut, ModelUnavailable
 from l_space.core.security import PasswordPolicyError, check_password_policy, hash_password
 from l_space.core.settings import get_settings
 from l_space.ingestion.loaders import InvalidLibraryFile
@@ -96,6 +96,8 @@ def main() -> None:
             answer = service.run(library.user_id, library, args.question)
         except EmptyLibrary:
             sys.exit("The library is empty. Run: l-space import <csv>")
+        except ModelTimedOut as exc:
+            sys.exit(f"The language model did not answer in {settings.ollama_timeout:g} s ({exc.reason})")
         except ModelUnavailable as exc:
             sys.exit(f"Could not reach the language model at {settings.ollama_url}: {exc.__cause__}")
         print(answer.text)

@@ -540,13 +540,22 @@ application where they can be tested and measured. Steps (branches `mu/3-N-...`,
    both call it; the eval harness still calls `answer_question` directly because it measures
    the pipeline, not the service. `user_id` is unused until the cache, gate and limits need it.
    No behaviour change: the 603 existing tests pass untouched, which was the check.
-2. [ ] `mu/3-2-provider-timeouts`: one shared `httpx2.Client` per provider (connection reuse),
-   separate connect and read timeouts (`L_SPACE_OLLAMA_CONNECT_TIMEOUT`, `..._TIMEOUT`), a
-   read timeout answered as 504 "the model took too long" and a refused connection as 503,
-   `keep_alive` so the model stays loaded, and a warm-up call at startup in a background thread
-   (failure is logged, never fatal; `L_SPACE_WARM_MODEL=false` turns it off, and tests do).
-   Tests with a stub HTTP server: each timeout fires at its own limit, the two error classes
-   map to their statuses, startup does not wait for the model.
+2. [x] `mu/3-2-provider-timeouts`: `OllamaProvider` keeps one `httpx2.Client` (connections are
+   reused; `close()` at shutdown) instead of a fresh `httpx2.post` per call, with separate
+   timeouts: connect 5 s (`L_SPACE_OLLAMA_CONNECT_TIMEOUT`) and read 120 s, down from 300 s
+   (`L_SPACE_OLLAMA_TIMEOUT`; Ollama sends nothing until the reply is complete, so this is
+   how long the model may think). The app now builds the writer and router providers once
+   (`app.state`), so the shared client really is shared; overriding `get_provider` in tests
+   still covers the router. A read timeout is `ModelTimedOut`, answered 504; every other
+   backend failure (refused, connect timeout, HTTP error) stays `ModelUnavailable`, a 503.
+   `keep_alive` (30 minutes, `L_SPACE_OLLAMA_KEEP_ALIVE`, empty to leave it to the server)
+   goes with every request, and `warm()` loads a model with an empty prompt. Startup warms
+   the writer and, if different, the router in a daemon thread (`L_SPACE_WARM_MODEL`, off in
+   the test suite): it never delays startup and a failure is a logged warning. Tests: payloads
+   through `httpx2.MockTransport`; real sockets for the read timeout (a server that stays
+   silent) and a refused connection; the app serving while the model call is still blocked,
+   and starting with the model down. Not covered by a test: a real connect timeout (needs an
+   unroutable address, which varies by network); the configured value is asserted instead.
 3. [ ] `mu/3-3-llm-gate`: `LlmGate` in the service. One slot covers a whole `/ask` (router and
    writer together), so a question is not queued twice. `L_SPACE_LLM_PARALLELISM` slots
    (default 1), a FIFO wait queue at most `L_SPACE_LLM_QUEUE_DEPTH` deep (default 3), a

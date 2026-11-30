@@ -9,7 +9,7 @@ from l_space.accounts import set_password
 from l_space.api.deps import get_store
 from l_space.api.routes import get_ask_service
 from l_space.ask.answer import answer_question
-from l_space.ask.service import AskService, EmptyLibrary, ModelUnavailable
+from l_space.ask.service import AskService, EmptyLibrary, ModelTimedOut, ModelUnavailable
 from l_space.library.models import Book
 from l_space.main import create_app
 from stores import new_store
@@ -51,6 +51,28 @@ def test_a_model_outage_becomes_model_unavailable_naming_the_error(library):
         AskService(Down()).run(library.user_id, library, QUESTION)
     assert caught.value.reason == "ConnectError"
     assert isinstance(caught.value.__cause__, httpx2.ConnectError)
+
+
+class Raises:
+    def __init__(self, error):
+        self.error = error
+
+    def generate(self, prompt, system=None, schema=None, max_tokens=None):
+        raise self.error
+
+
+def test_only_a_read_timeout_means_the_model_was_too_slow(library):
+    with pytest.raises(ModelTimedOut):
+        AskService(Raises(httpx2.ReadTimeout("slow"))).run(library.user_id, library, QUESTION)
+    for error in (
+        httpx2.ConnectTimeout("no route"),  # never reached the model: unreachable, not slow
+        httpx2.WriteTimeout("stuck"),
+        httpx2.PoolTimeout("busy"),
+        httpx2.ConnectError("refused"),
+    ):
+        with pytest.raises(ModelUnavailable) as caught:
+            AskService(Raises(error)).run(library.user_id, library, QUESTION)
+        assert not isinstance(caught.value, ModelTimedOut), type(error).__name__
 
 
 def test_a_writer_outage_alone_is_not_an_error(library):
@@ -122,7 +144,11 @@ def test_the_route_asks_the_service_on_behalf_of_the_caller_and_their_library(ap
 
 @pytest.mark.parametrize(
     "error, status",
-    [(EmptyLibrary("x"), 409), (ModelUnavailable("ReadTimeout"), 503)],
+    [
+        (EmptyLibrary("x"), 409),
+        (ModelUnavailable("ConnectError"), 503),
+        (ModelTimedOut("ReadTimeout"), 504),
+    ],
 )
 def test_the_route_maps_the_services_errors(api, error, status):
     app, _ = api
@@ -130,4 +156,6 @@ def test_the_route_maps_the_services_errors(api, error, status):
     resp = login(app, "alice").post("/ask", json={"question": QUESTION})
     assert resp.status_code == status
     if status == 503:
-        assert resp.json()["detail"] == "Language model backend unavailable (ReadTimeout)."
+        assert resp.json()["detail"] == "Language model backend unavailable (ConnectError)."
+    if status == 504:
+        assert resp.json()["detail"] == "The language model took too long to answer (ReadTimeout)."
