@@ -11,6 +11,10 @@ services:
       L_SPACE_OLLAMA_URL: http://ollama:11434
       L_SPACE_OLLAMA_MODEL: ${L_SPACE_OLLAMA_MODEL:-llama3.2}
       L_SPACE_OLLAMA_ROUTER_MODEL: ${L_SPACE_OLLAMA_ROUTER_MODEL:-}
+      # The gate in front of the model: slots, queue length and longest wait (see the README)
+      L_SPACE_LLM_PARALLELISM: ${L_SPACE_LLM_PARALLELISM:-1}
+      L_SPACE_LLM_QUEUE_DEPTH: ${L_SPACE_LLM_QUEUE_DEPTH:-3}
+      L_SPACE_LLM_MAX_WAIT_SECONDS: ${L_SPACE_LLM_MAX_WAIT_SECONDS:-60}
     volumes:
       - ./data:/app/data
     depends_on:
