@@ -121,7 +121,7 @@ never by a database id or an Audible ID:
 | Route | |
 | --- | --- |
 | `POST /auth/token`, `POST /auth/logout`, `GET /me`, `POST /me/password` | log in (form), log out, who am I, change my password |
-| `POST /admin/users`, `POST /admin/users/{username}/disable`, `.../enable` | administrators only |
+| `POST /admin/users`, `POST /admin/users/{username}/disable`, `.../enable`, `GET /admin/metrics` | administrators only |
 | `GET /library/books` | the caller's books (`BookOut`: no database `id`, no `raw` row) |
 | `GET /library/books/{public_id}` | one book; another account's id and an unknown id give the same 404 |
 | `POST /library/import` | upload an ALE CSV (multipart field `file`); upsert import; returns added / updated / unchanged / removed / total |
@@ -219,6 +219,20 @@ because the model is unreachable or too slow (503, 504) counts against neither. 
 writing step fails, you still get the rows, and the question counts. An empty library (409)
 costs nothing. The quota's count is stored in the database, so it survives a restart; the burst
 limit starts fresh. `l-space ask` has no limits.
+
+**Watching it.** Every question through the API writes one log line, `question {json}`, at INFO
+level on the `l_space.ask.questions` logger: the user id, the outcome, how many were waiting
+when it reached the gate, how long it waited there, its total time, and whether it called the
+model or reused a cached plan or draft. It holds no question text, titles or other library
+content. An answer that went through the gate also has `queue_wait` (milliseconds) in
+`timings_ms`; the other timings still leave the wait out. `GET /admin/metrics` (administrators
+only) returns counters since the process started: questions asked, each outcome (answered,
+empty library, too fast, quota used, queue full, waited too long, already asking, model
+unavailable, model timeout, account deleted, error; they add up to `asked`), plan and draft
+hits, answers needing no model call, and p50/p95 of the queue wait (questions that came to the
+gate and were not refused on arrival) and of the total time (answered questions that used the
+model), over the last 1000 of each. Percentiles are nearest rank. The counters live in memory
+and start again with the server.
 
 The gate, the model cache, the burst and login limits and the import lock live in the server's
 memory, so the app runs as **one worker**: it refuses to start when `WEB_CONCURRENCY` or

@@ -27,13 +27,15 @@ _SAMPLES = 20  # recent run times behind the Retry-After estimate
 
 class GateRefused(RuntimeError):
     """The question may not run. ``detail`` says why (safe to show); ``retry_after`` is a
-    whole number of seconds, at least 1, after which trying again is likely to work."""
+    whole number of seconds, at least 1, after which trying again is likely to work;
+    ``queue_depth`` is how many were waiting when the question arrived."""
 
     detail = "The model is busy. Try again later."
 
-    def __init__(self, retry_after: int):
+    def __init__(self, retry_after: int, queue_depth: int = 0):
         super().__init__(self.detail)
         self.retry_after = retry_after
+        self.queue_depth = queue_depth
 
 
 class QueueFull(GateRefused):
@@ -90,19 +92,20 @@ class LlmGate:
             return len(self._queue)
 
     @contextmanager
-    def slot(self, user_id: int) -> Iterator[None]:
+    def slot(self, user_id: int) -> Iterator[int]:
         """Hold a slot for ``user_id`` for the length of the block, waiting for one if need be.
+        Yields how many questions were already waiting when this one arrived.
 
         Raises ``AlreadyAsking``, ``QueueFull`` or ``WaitedTooLong`` (all ``GateRefused``)
         instead of entering the block. The slot is given up however the block ends; only runs
         that end normally count towards the Retry-After estimate, so a backend that fails at
         once does not make the estimate look quick.
         """
-        self._enter(user_id)
+        depth = self._enter(user_id)
         run_time = None
         try:
             started = self._clock()
-            yield
+            yield depth
             run_time = self._clock() - started
         finally:
             with self._lock:
@@ -111,18 +114,20 @@ class LlmGate:
                 del self._users[user_id]
                 self._pass_on_slot()
 
-    def _enter(self, user_id: int) -> None:
+    def _enter(self, user_id: int) -> int:
+        """Take a slot, waiting if need be. Returns the queue depth found on arrival."""
         with self._lock:
+            depth = len(self._queue)
             if user_id in self._users:
-                raise AlreadyAsking(self._estimate(self._runs_until_done(user_id)))
+                raise AlreadyAsking(self._estimate(self._runs_until_done(user_id)), depth)
             # A slot is only ever free when nobody is queued (a freed one is handed straight to
             # the head of the queue), so taking it here cannot jump the queue.
             if self._running < self.parallelism:
                 self._running += 1
                 self._users[user_id] = None
-                return
+                return depth
             if len(self._queue) >= self.queue_depth:
-                raise QueueFull(self._estimate(1))  # one run ending frees a place
+                raise QueueFull(self._estimate(1), depth)  # one run ending frees a place
             turn = threading.Event()
             self._queue.append(turn)
             self._users[user_id] = turn
@@ -139,11 +144,11 @@ class LlmGate:
         with self._lock:
             # Checked under the lock: the slot may have arrived just as the wait ran out.
             if turn.is_set():
-                return
+                return depth
             self._queue.remove(turn)
             del self._users[user_id]
             # Trying again means joining behind everyone who is still waiting.
-            raise WaitedTooLong(self._estimate(len(self._queue) + 1))
+            raise WaitedTooLong(self._estimate(len(self._queue) + 1), depth)
 
     def _pass_on_slot(self) -> None:
         """Give a finished slot to the longest-waiting question, or free it. Lock held."""

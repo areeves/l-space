@@ -1,4 +1,4 @@
-"""Account management by administrators."""
+"""For administrators only: accounts, and how questions are going."""
 
 from datetime import datetime
 from typing import Annotated
@@ -6,7 +6,8 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, StringConstraints
 
-from l_space.api.deps import get_store, require_admin
+from l_space.api.deps import get_ask_metrics, get_store, require_admin
+from l_space.ask.metrics import AskMetrics, MetricsSnapshot
 from l_space.core.security import PasswordPolicyError, hash_password
 from l_space.library.store import LastAdmin, LibraryStore, User, UsernameTaken
 
@@ -75,3 +76,11 @@ def disable_user(username: str, store: LibraryStore = Depends(get_store)) -> Use
 def enable_user(username: str, store: LibraryStore = Depends(get_store)) -> UserOut:
     """Let an account log in again. Sessions ended by disabling stay ended."""
     return _set_disabled(username, False, store)
+
+
+@router.get("/metrics", response_model=MetricsSnapshot)
+def metrics(ask: AskMetrics = Depends(get_ask_metrics)) -> MetricsSnapshot:
+    """How the questions on ``POST /ask`` have gone since the server started: counts by outcome
+    and cache use, and the median and 95th percentile of recent queue waits and answer times, in
+    milliseconds."""
+    return ask.snapshot()
