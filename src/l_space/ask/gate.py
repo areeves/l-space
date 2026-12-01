@@ -1,8 +1,9 @@
 """The gate in front of the model: who may ask now, who waits, and who is refused.
 
 The model server is the one resource every user shares, so without a limit in the application
-questions would queue invisibly inside it. A question holds one slot for its whole run (the
-router and the writer calls), so it is never queued twice. When all slots are taken it waits in
+questions would queue invisibly inside it. A question that needs the model takes one slot before
+its first call and keeps it to the end (see ``AskService``), so it is never queued twice, and one
+answered entirely from the cache never comes here. When all slots are taken it waits in
 a first-come, first-served queue of limited depth, for a limited time, and a user has at most
 one question in the gate or the queue. Everything else is refused with an estimate of when to
 try again.

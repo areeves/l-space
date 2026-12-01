@@ -40,6 +40,8 @@ def test_ask_on_empty_library_is_a_conflict():
 
 def test_ask_reports_unreachable_model_as_503():
     class Down:
+        model = "down"
+
         def generate(self, prompt, system=None, schema=None, max_tokens=None):
             raise httpx2.ConnectError("refused")
 
