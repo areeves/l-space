@@ -67,7 +67,7 @@ deterministic query execution, the pure-Python `queries.py` as a differential-te
 client -> reverse proxy (TLS) -> FastAPI app (one worker)
                                    |-- auth dependency -> current user
                                    |-- UserLibrary (store scoped to that user) -> database
-                                   `-- LLM gate (queue, limits, cache) -> Ollama
+                                   `-- LLM cache, gate (queue, limits) -> Ollama
 ```
 
 - **Scoped store.** `store.for_user(user_id)` returns an object whose every method is already
@@ -143,9 +143,9 @@ Mark each as decided and record the outcome.
   place (keeping `id` and `public_id`), identical rows are skipped, new rows are inserted, and
   books missing from the CSV are deleted. The import returns added / updated / unchanged /
   removed counts. Why: D5's `public_id` needs rows to survive re-imports; skipping unchanged
-  rows will let the library version (the phase 3 cache key) change only when
-  something really changed; and stable rows leave room for per-book user state (the README's planned
-  "correct the recommendations"). No soft-delete until there is per-book state to lose.
+  rows keeps an import's counts meaningful and avoids needless writes; and stable rows leave
+  room for per-book user state (the README's planned "correct the recommendations"). No
+  soft-delete until there is per-book state to lose.
 - [x] **D8. Connection strategy on SQLite.** *Decided:* a SQLAlchemy engine (D9) with a pool
   of one (`pool_size=1, max_overflow=0`), so database access is serialized. Rationale: SQLite
   here is for development and demos, each database call takes milliseconds, and the real
@@ -337,8 +337,8 @@ Decisions (Phase 1):
   log in until Phase 2 provides a way to set one); a name flag on `l-space migrate` can
   override it. Confirmed by the author.
 - **Migration `0002` is one-way.** Back up the database first (section 8); no downgrade.
-- Row-level security stays in the Postgres phase; the library-version counter waits for the
-  Phase 3 answer cache, its only consumer (added in Phase 3 step 4).
+- Row-level security stays in the Postgres phase. No library-version counter: it was meant for
+  the Phase 3 cache, whose design (step 4) turned out not to need one.
 
 - [x] **Schema.** `users` table (`id`, unique casefolded `username`, `password_hash`,
   `created_at`, `is_admin`, `disabled`). `books.user_id NOT NULL REFERENCES users(id) ON
@@ -358,9 +358,8 @@ Decisions (Phase 1):
   stored `data` blob is identical, insert new rows with a fresh `public_id`, delete the user's
   books that are absent from the CSV (child rows cascade); an updated book's child rows are
   replaced. Duplicate ASINs within one CSV: the last row wins, as today. Return an
-  `ImportResult` with added / updated / unchanged / removed counts. (The library version,
-  `users.library_version`, came with the answer cache in Phase 3 step 4; `import_books` raises
-  it.)
+  `ImportResult` with added / updated / unchanged / removed counts. (No library version is
+  kept: the Phase 3 cache is filed under what the model is sent.)
 - [x] **Use the store, not lists.** `execute(plan, store)` and
   `answer_question(question, store, ...)` replace the `books: list[Book]` parameter (this
   also touches `evals/run.py`, `tests/test_ask_pipeline.py` and `tests/test_ask_executor.py`,
@@ -536,7 +535,7 @@ application where they can be tested and measured. Steps (branches `mu/3-N-...`,
    on the route), runs the pipeline, and turns a backend failure (`httpx2.HTTPError`) into
    `ModelUnavailable` carrying the error's name (a 503). Other exceptions pass through
    undisguised, and a writer outage alone still degrades to the rendered rows. The route
-   (through a `get_ask_service` dependency, so the cache and gate can wrap it) and the CLI
+   (through a `get_ask_service` dependency, so the cache and gate can be added there) and the CLI
    both call it; the eval harness still calls `answer_question` directly because it measures
    the pipeline, not the service. `user_id` is unused until the cache, gate and limits need it.
    No behaviour change: the 603 existing tests pass untouched, which was the check.
@@ -557,7 +556,8 @@ application where they can be tested and measured. Steps (branches `mu/3-N-...`,
    and starting with the model down. Not covered by a test: a real connect timeout (needs an
    unroutable address, which varies by network); the configured value is asserted instead.
 3. [x] `mu/3-3-llm-gate`: `ask/gate.py`, `LlmGate`, held by `AskService`. One slot covers a
-   whole `/ask` (router and writer together), so a question is not queued twice.
+   whole `/ask` (router and writer together), so a question is not queued twice (since step 4
+   the slot is taken at the first model call, not when the question arrives).
    `L_SPACE_LLM_PARALLELISM` slots (default 1), a FIFO wait queue at most
    `L_SPACE_LLM_QUEUE_DEPTH` deep (default 3; a freed slot passes straight to the head of the
    queue, so a newcomer cannot overtake), a `L_SPACE_LLM_MAX_WAIT_SECONDS` limit on waiting
@@ -574,43 +574,54 @@ application where they can be tested and measured. Steps (branches `mu/3-N-...`,
    slot arriving; fairness; release after any exit; and, on a file database with a short pool
    timeout, other routes and an import answering while one question is at the model and another
    waits (D8). Mutation-checked.
-4. [x] `mu/3-4-answer-cache`: `users.library_version` (Alembic `0005`), raised inside
-   `import_books` in the same transaction and only when something was added, updated or
-   removed (D7), so re-importing an identical file keeps every cached answer; a CLI import
-   counts too, since the version is in the database. `UserLibrary.version()` reads it.
-   `ask/cache.py`: an in-memory LRU (`L_SPACE_ANSWER_CACHE_SIZE`, default 1000, 0 turns it
-   off) keyed `(user_id, library_version, normalized question, writer model, router model)`,
-   checked after the empty-library check and before the gate, so a hit never queues.
-   Normalizing ignores case, spacing and Unicode composition, not punctuation or wording.
-   Cached: grounded answers, abstentions and zero-result answers. Not cached: router errors,
-   any fallback from a failed or empty model reply, answers whose draft failed grounding, and
-   an answer during whose run the library changed. The key is taken after the wait for a
-   slot, so an import made while queued is the version answered and stored. Entries do not
-   expire by time. A hit has `cached: true`, the caller's wording of the question and the
-   timings of the run that produced it (step 6 must measure a hit's own time separately).
-   `ModelProvider` now has a `model` name. The CLI does not cache. Tests: a hit skips the
-   model and the gate; changed and unchanged imports; user and model isolation; every
-   non-cached case; the version's atomicity; eviction order. Mutation-checked.
-5. [ ] `mu/3-5-rate-limits`: before the gate and the cache. An in-memory token bucket per user
+4. [x] `mu/3-4-answer-cache`: cache **model output only**, filed under what the model was
+   given, so nothing is invalidated and every database query runs every time. (First built as a
+   whole-answer cache keyed on a per-library version counter with a migration; replaced before
+   merging, because that retired every answer on any change to any book and saved queries that
+   cost milliseconds. The branch name predates the change.) `ask/cache.py`, `ModelCache`, two
+   in-memory LRUs of `L_SPACE_LLM_CACHE_SIZE` entries each (default 1000, 0 turns both off):
+   - **Plans**, keyed `(router model, normalized question)`. Normalizing ignores case, spacing
+     and Unicode composition, not punctuation or wording. The router never sees a library, so
+     plans are shared by all users. Only valid plans are kept (including `unsupported` ones),
+     never a router error.
+   - **Drafts**, keyed `(user_id, writer model, exact writer prompt)`. The prompt holds the
+     question as typed and the rows returned, so a change to those rows misses and any other
+     import does not. Only drafts that passed grounding are kept, and the check runs again on
+     every reuse.
+   The pipeline (`answer_question`) looks each up just before the call it would replace. The
+   gate slot is taken at the first call actually needed and held to the end: a plan miss queues
+   before routing; a plan hit with a draft miss runs the query, then queues for the writer (so
+   that answer reflects the books as they were before the wait); a question needing no call
+   never queues. A question already waiting makes its call even if the same one finished while
+   it waited (it does not look again). Answers carry `plan_cached` and `draft_cached`; `timings_ms` is this request's
+   own and excludes the wait. Entries do not expire by time. `ModelProvider` now has a `model`
+   name. The CLI does not cache. Tests: each call skipped or made; user, model and row changes;
+   every rejected output; the slot taken late, once, and returned after failures; no database
+   connection held while queued for the writer; eviction order. Mutation-checked.
+5. [ ] `mu/3-5-rate-limits`: before the gate and the caches. An in-memory token bucket per user
    (capacity 5, one token per 12 s) and a daily quota stored in the database (`ask_usage`
    table, Alembic `0006`, UTC days, default 200; 0 turns a limit off), both 429 with
-   `Retry-After` (the quota's is the time to the next UTC midnight). A cache hit costs a bucket
-   token but no quota. Charging: a question the gate refuses (429) still costs a bucket token,
+   `Retry-After` (the quota's is the time to the next UTC midnight). A question that needs no
+   model call costs a bucket token but no quota. Whether it needs one is only known at its first
+   call, so the quota is charged there (the `before_model_call` hook), once the gate has let it
+   in. Charging: a question the gate refuses (429) still costs a bucket token,
    so hammering a full queue is not free, but never costs quota; a model outage (503, 504)
    costs neither, and its bucket token is given back. Tests with injected clocks: refill, burst, quota rollover at UTC midnight, the
    quota surviving a restart, one user's limits never touching another's, concurrent requests
    unable to spend the same quota twice.
 6. [ ] `mu/3-6-observability`: `queue_wait` in `timings_ms`; one structured log line per
-   question (user id, queue depth at entry, wait, total, outcome, cached); in-memory counters
-   (asked, cached, each 429 reason, 503, 504) and a ring of the last 1000 latencies; admin-only
+   question (user id, queue depth at entry, wait, total, outcome, plan cached, draft cached);
+   in-memory counters (asked, plan hits, draft hits, answered with no model call, each 429
+   reason, 503, 504) and a ring of the last 1000 latencies; admin-only
    `GET /admin/metrics` with the counters and p50/p95 of wait and total. This is the data the
    deferred job API (D4) decision needs.
 
 Decisions (Phase 3), proposed; change any before the step that needs it:
 
-- **Where the slot is held:** one slot per `/ask`, across the router and writer calls, not
-  one per model call. Questions finish in order instead of interleaving, and nobody is queued
-  twice.
+- **Where the slot is held:** one slot per `/ask`, from its first model call to its end
+  (across the router and writer calls), not one per model call. Questions finish in order of
+  admission instead of interleaving, and nobody is queued twice. A question with a cached plan
+  enters later, when it needs the writer; one with nothing to generate never enters.
 - **Defaults sized to your machine:** 1 slot, queue depth 3, maximum wait 60 s. At the ~18 s a
   question takes on your CPU, a full queue is about a minute for the last in line, so that
   is the longest anyone waits before a 429; on faster hardware raise parallelism, not depth.
@@ -624,9 +635,15 @@ Decisions (Phase 3), proposed; change any before the step that needs it:
   shows threadpool pressure.
 - **Read timeout 120 s** (down from 300 s), connect timeout 5 s, with the warm-up call making
   a cold model load the exception rather than the rule.
-- **Cache in memory, per process** (1000 entries, LRU), like the login throttle: answers are
-  derived data and losing them on restart costs only time. The Postgres phase can move it if
-  several workers need to share it.
+- **Cache model output, not answers** (step 4), in memory, per process (1000 plans and 1000
+  drafts, LRU), like the login throttle: it is derived data and losing it on restart costs only
+  time. The prompts are not in the keys, because changing them means restarting. The Postgres
+  phase can move it if several workers need to share it.
+- **Plans are shared between users, drafts are not.** A plan reveals no library data, though a
+  fast reply can hint that someone has asked those exact words; accepted for a self-hosted
+  server.
+- **Rejected output is not cached.** At temperature 0 a retry will probably repeat it (not
+  tested against Ollama), but "only checked output is kept" is the simpler rule to trust.
 - **Rate limits:** bucket 5 and one token per 12 s; 200 questions per UTC day; the same for
   every account, administrators included (an admin who needs more can raise the setting).
   A gate 429 charges the bucket but not the quota; 503 and 504 charge neither.
@@ -644,9 +661,10 @@ maintained):
 - [ ] **`LlmGate`.** A semaphore sized from the model server's real parallelism (default 1)
   around `provider.generate`, a small bounded wait queue (2-3 deep), and a maximum wait.
   Overflow returns 429 with `Retry-After`. At most one in-flight `/ask` per user, so one user
-  cannot fill the queue. A cache hit is answered before the gate and never queues.
+  cannot fill the queue. A question that needs no model call never queues.
 - [ ] **One entry point.** The route calls a single function (for example
-  `ask_service.run(user, question)`) that does cache lookup, gate, pipeline and cache store.
+  `ask_service.run(user, question)`) that brings together the cache, the gate and the
+  pipeline.
   A job worker could later call the same function, so the job API (below) would not mean
   rewriting the pipeline.
 - [ ] Stop tying up threadpool workers: async endpoint with `httpx2.AsyncClient`, or an
@@ -655,10 +673,7 @@ maintained):
   requests.
 - [ ] **Rate limits.** In-memory token bucket per user, plus a daily quota stored in the
   database.
-- [ ] **Answer cache.** Key: `(user_id, library_version, normalized question, writer model,
-  router model)`. `library_version` is bumped by an import only when it changed something (D7). Plans are deterministic at
-  temperature 0, so caching is sound; do not cache router errors or fallback answers without
-  deciding that deliberately.
+- [ ] **Model-output cache.** Replaced an earlier answer cache; see step 4 for the design.
 - Deferred (D4): `POST /ask` returns 202 with a job id and `GET /ask/{id}` polls; jobs table;
   cancellation; restart recovery (jobs running at a restart are marked failed). Build only if
   the measurements below show a real problem. Pick the thresholds when there is data, for
@@ -679,7 +694,7 @@ migrations are out of the request path (`prepare_database` migrates at startup, 
 `L_SPACE_AUTO_MIGRATE=false` refuses to serve when the schema is out of date). Remaining:
 
 - [ ] **Account data first:** `DELETE /me` (cascades to books, sessions and usage; tested that
-  no row of the user is left; also drop their cached answers, which otherwise stay in memory
+  no row of the user is left; also drop their cached drafts, which otherwise stay in memory
   until evicted) and `GET /me/export` (the user's books as they imported them,
   plus the account fields, never the password hash).
 - [ ] Pagination on `GET /library/books`: keyset on `(title, public_id)` with a maximum page
@@ -752,7 +767,7 @@ surprise; they are listed so they are not rediscovered.
   refuses a declared size over the limit before reading, but the byte counter gives the same
   response, so no test can tell them apart. The early refusal only saves reading the body.
 - **D-5. In-memory state is per process.** The login throttle, the import lock, and (Phase 3)
-  the gate, the answer cache and (later in Phase 3) the rate-limit bucket live in one
+  the gate, the model-output cache and (later in Phase 3) the rate-limit bucket live in one
   process's memory. With two workers each would enforce its own limits, so since Phase 3
   step 3 the app refuses to start with more than one worker (but see D-8); a shared store (a
   table or advisory locks) lifts that in the Postgres phase.
@@ -786,7 +801,7 @@ surprise; they are listed so they are not rediscovered.
 - [ ] Prompt injection: imported titles and blurbs reach the writer prompt. With correct
   scoping the blast radius is the user's own data, and the grounding check stays in place.
   Re-verify that nothing from another user can enter a prompt.
-- [ ] LLM cost control: queue bounds, quotas, answer cache.
+- [ ] LLM cost control: queue bounds, quotas, model-output cache.
 - [ ] Account deletion removes all of a user's rows.
 - [ ] Ollama is not reachable from outside the compose network.
 

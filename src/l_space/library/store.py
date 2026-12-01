@@ -182,14 +182,8 @@ class UserLibrary(ABC):
 
         New books are added, changed ones updated in place (they keep their ``id``), identical
         ones left alone, and books missing from ``books`` removed. All or nothing. If a
-        ``source_id`` appears twice, the last one wins. An import that adds, updates or removes
-        anything raises ``version()``; one that changes nothing leaves it alone.
+        ``source_id`` appears twice, the last one wins.
         """
-
-    @abstractmethod
-    def version(self) -> int:
-        """A number that is different after every change to this user's books. Read it before
-        the books: if it is the same afterwards, they did not change in between."""
 
     @abstractmethod
     def all_books(self) -> list[Book]:

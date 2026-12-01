@@ -29,7 +29,6 @@ from sqlalchemy import (
     Text,
     UniqueConstraint,
     false,
-    text,
 )
 
 # Stable constraint names: Alembic's batch mode on SQLite needs them to alter tables.
@@ -59,9 +58,6 @@ users = Table(
     Column("created_at", DateTime(timezone=True), nullable=False),
     Column("is_admin", Boolean, nullable=False, server_default=false()),
     Column("disabled", Boolean, nullable=False, server_default=false()),
-    # Raised by every import that changes this user's books; the answer cache keys on it.
-    # Added by migration 0005, so last in column order.
-    Column("library_version", Integer, nullable=False, server_default=text("0")),
     sqlite_autoincrement=True,
 )
 

@@ -12,7 +12,7 @@ from l_space.core.settings import Settings
 
 
 class ModelProvider(Protocol):
-    model: str  # the model's name; answers are cached per model
+    model: str  # the model's name; its output is cached under it
 
     def generate(
         self,

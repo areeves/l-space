@@ -2,11 +2,13 @@
 
 import json
 import time
+from collections.abc import Callable
 from typing import Any
 
 import httpx2
 from pydantic import BaseModel, Field
 
+from l_space.ask.cache import ModelCache
 from l_space.ask.executor import Result, execute, render
 from l_space.ask.grounding import ungrounded_terms
 from l_space.ask.plan import QueryPlan
@@ -42,8 +44,9 @@ class Answer(BaseModel):
     used_fallback: bool = False
     ungrounded_terms: list[str] = Field(default_factory=list)
     router_error: str | None = None
-    # True when this is an earlier answer to the same question; the timings are from that run.
-    cached: bool = False
+    # True when that model output was reused from an earlier question instead of generated.
+    plan_cached: bool = False
+    draft_cached: bool = False
     timings_ms: dict[str, float] = Field(default_factory=dict)
 
 
@@ -57,17 +60,37 @@ def _writer_prompt(question: str, result: Result) -> str:
     return f"Question: {question}\n\nData:\n{json.dumps(data, ensure_ascii=False)}\n\nAnswer:"
 
 
+def _no_wait() -> None:
+    pass
+
+
 def answer_question(
     question: str,
     library: UserLibrary,
     provider: ModelProvider,
     router: ModelProvider | None = None,
+    *,
+    cache: ModelCache | None = None,
+    before_model_call: Callable[[], None] = _no_wait,
 ) -> Answer:
-    """``provider`` writes the answer; ``router`` (default: the same model) writes the plan."""
+    """``provider`` writes the answer; ``router`` (default: the same model) writes the plan.
+
+    With a ``cache``, a model call whose output is already known is skipped (see ``cache.py``);
+    the library is read every time. ``before_model_call`` runs ahead of each call that is not
+    skipped, and may block or raise; the time it takes is not part of ``timings_ms``.
+    """
+    router = router or provider
     timings: dict[str, float] = {}
 
     started = time.perf_counter()
-    plan, router_error = route(question, router or provider)
+    plan = cache.plan(router.model, question) if cache else None
+    plan_cached, router_error = plan is not None, None
+    if plan is None:
+        before_model_call()
+        started = time.perf_counter()
+        plan, router_error = route(question, router)
+        if cache and router_error is None:
+            cache.keep_plan(router.model, question, plan)
     timings["route"] = (time.perf_counter() - started) * 1000
 
     def done(text: str, result: Result | None = None, **extra: Any) -> Answer:
@@ -78,6 +101,7 @@ def answer_question(
             total=result.total if result else 0,
             rows=result.rows if result else [],
             router_error=router_error,
+            plan_cached=plan_cached,
             timings_ms={k: round(v, 1) for k, v in timings.items()},
             **extra,
         )
@@ -90,21 +114,31 @@ def answer_question(
     if result.total == 0:
         return done(render(result), result)
 
+    prompt = _writer_prompt(question, result)
     started = time.perf_counter()
-    try:
-        draft = provider.generate(
-            _writer_prompt(question, result), system=WRITER_SYSTEM, max_tokens=_WRITER_MAX_TOKENS
-        ).strip()
-    except httpx2.HTTPError:
-        draft = ""
+    draft = cache.draft(library.user_id, provider.model, prompt) if cache else None
+    draft_cached = draft is not None
+    if draft is None:
+        before_model_call()
+        started = time.perf_counter()
+        try:
+            draft = provider.generate(
+                prompt, system=WRITER_SYSTEM, max_tokens=_WRITER_MAX_TOKENS
+            ).strip()
+        except httpx2.HTTPError:
+            draft = ""
     timings["write"] = (time.perf_counter() - started) * 1000
 
     if not draft:
         return done(render(result), result, used_fallback=True)
 
+    # A cached draft is checked again: the check is cheap, and no wording goes out unchecked.
     flagged = ungrounded_terms(draft, _evidence(question, result), len(result.rows))
     if flagged:
         return done(
-            render(result), result, grounded=False, used_fallback=True, ungrounded_terms=flagged
+            render(result), result, grounded=False, used_fallback=True, ungrounded_terms=flagged,
+            draft_cached=draft_cached,
         )
-    return done(draft, result, grounded=True)
+    if cache and not draft_cached:
+        cache.keep_draft(library.user_id, provider.model, prompt, draft)
+    return done(draft, result, grounded=True, draft_cached=draft_cached)

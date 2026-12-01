@@ -177,25 +177,33 @@ the slow one. Waiting for the connection is limited to 5 s (`L_SPACE_OLLAMA_CONN
 and the model may stay silent for 120 s (`L_SPACE_OLLAMA_TIMEOUT`). A refused connection is
 a 503 and a model that takes too long is a 504 on `POST /ask`.
 
-The model is shared by every account, so `POST /ask` passes through a gate. One question runs at
-a time (`L_SPACE_LLM_PARALLELISM`) and up to 3 more wait their turn, first come, first served
-(`L_SPACE_LLM_QUEUE_DEPTH`), each for at most 60 s (`L_SPACE_LLM_MAX_WAIT_SECONDS`). A 429 means
-the queue is full, the wait ran too long, or you already have a question in progress; its detail
+The model is shared by every account, so a question on `POST /ask` that needs it passes through
+a gate. One question uses the model at a time (`L_SPACE_LLM_PARALLELISM`) and up to 3 more wait
+their turn, first come, first served (`L_SPACE_LLM_QUEUE_DEPTH`), each for at most 60 s
+(`L_SPACE_LLM_MAX_WAIT_SECONDS`). A 429 means the queue is full, the wait ran too long, or you already have a question in progress; its detail
 says which, and `Retry-After` estimates when to try again from recent run times. Raise the
 parallelism only as far as Ollama really runs requests side by side (`OLLAMA_NUM_PARALLEL`).
 Parallelism plus queue depth may be at most 32, because each of those questions occupies one of
 the server's 40 request threads. `l-space ask` is not gated.
 
-A question you have asked before is answered at once from memory, with `"cached": true` and the
-timings of the run that produced it, and without waiting at the gate. It counts as the same
-question when only letter case or spacing differ. The answer is reused only for your own account,
-with the same models, and until an import adds, changes or removes a book (re-importing an
-identical file keeps it). Answers that fell back to plain text, or where the model produced no
-valid plan, are not kept, so asking again tries again. The server remembers the 1000 most
-recently used answers (`L_SPACE_ANSWER_CACHE_SIZE`, 0 for none) and forgets them on a restart.
-`l-space ask` does not cache.
+Model output is reused instead of generated again. The database queries are not cached:
+they run on every question, so a change to your books shows without anything being cleared.
 
-The gate, the answer cache, the login limits and the import lock live in the server's memory,
+- **Plans** (step 1) are filed by router model and question, ignoring letter case and spacing. The
+  router never sees a library, so a question one account has asked is already routed for all.
+  A faster reply can therefore hint that someone has asked those words before.
+- **Drafts** (step 3) are filed by account, writer model and the exact text sent to the writer:
+  your wording and the rows returned. An import that changes those rows means a new draft; one
+  that does not (an identical file, or a change to columns the answer doesn't use) keeps it.
+  Different capitalization or spacing reuses the plan but writes a new draft.
+
+Only valid plans and drafts that passed the grounding check are kept, so anything else is tried
+again next time. `plan_cached` and `draft_cached` in the response say what was reused. A question
+that needs no model call never waits at the gate. The server keeps the 1000 most recently used
+plans and as many drafts (`L_SPACE_LLM_CACHE_SIZE`, 0 for none) until a restart. `l-space ask`
+does not cache.
+
+The gate, the model cache, the login limits and the import lock live in the server's memory,
 so the app runs as **one worker**: it refuses to start when `WEB_CONCURRENCY` or
 `UVICORN_WORKERS` asks for more.
 It cannot see a `--workers` flag typed on the command line, so don't pass one above 1.

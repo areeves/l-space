@@ -58,8 +58,8 @@ def api(tmp_path, monkeypatch):
     # Short, so that a connection held across the wait or the model call fails the test.
     monkeypatch.setenv("L_SPACE_DB_POOL_TIMEOUT", "1")
     monkeypatch.setenv("L_SPACE_LLM_QUEUE_DEPTH", "1")
-    # These tests repeat questions to exercise the gate; test_api_ask_cache.py covers the cache.
-    monkeypatch.setenv("L_SPACE_ANSWER_CACHE_SIZE", "0")
+    # These tests repeat questions to exercise the gate; test_api_model_cache.py covers the cache.
+    monkeypatch.setenv("L_SPACE_LLM_CACHE_SIZE", "0")
     model = Blocking()
     app = create_app()
     app.dependency_overrides[get_provider] = lambda: model

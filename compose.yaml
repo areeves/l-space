@@ -15,8 +15,8 @@ services:
       L_SPACE_LLM_PARALLELISM: ${L_SPACE_LLM_PARALLELISM:-1}
       L_SPACE_LLM_QUEUE_DEPTH: ${L_SPACE_LLM_QUEUE_DEPTH:-3}
       L_SPACE_LLM_MAX_WAIT_SECONDS: ${L_SPACE_LLM_MAX_WAIT_SECONDS:-60}
-      # Answers kept in memory for repeated questions (0: none)
-      L_SPACE_ANSWER_CACHE_SIZE: ${L_SPACE_ANSWER_CACHE_SIZE:-1000}
+      # Query plans and written drafts kept in memory, this many of each (0: none)
+      L_SPACE_LLM_CACHE_SIZE: ${L_SPACE_LLM_CACHE_SIZE:-1000}
     volumes:
       - ./data:/app/data
     depends_on:

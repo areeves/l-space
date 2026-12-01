@@ -522,23 +522,7 @@ class SqlUserLibrary(UserLibrary):
                 conn.execute(delete(tables.books).where(tables.books.c.id.in_(ids), self._mine))
             # Children go with a delete (ON DELETE CASCADE).
             insert_books(conn, ((None, b) for b in added), self.user_id)
-            if added or updated or gone:
-                # In the same transaction, so the version never disagrees with the books, and
-                # added in SQL, so two imports cannot both write the same next number.
-                conn.execute(
-                    update(tables.users)
-                    .where(tables.users.c.id == self.user_id)
-                    .values(library_version=tables.users.c.library_version + 1)
-                )
         return ImportResult(len(added), updated, unchanged, len(gone))
-
-    def version(self) -> int:
-        query = select(tables.users.c.library_version).where(tables.users.c.id == self.user_id)
-        with self.engine.connect() as conn:
-            version = conn.execute(query).scalar_one_or_none()
-        if version is None:  # the account was deleted after this library was handed out
-            raise UnknownUser(self.user_id)
-        return version
 
     def all_books(self) -> list[Book]:
         return self._select_books(None)

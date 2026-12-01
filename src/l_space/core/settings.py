@@ -64,16 +64,17 @@ class Settings(BaseSettings):
     ollama_keep_alive: str = "30m"
     # Load the models in the background at startup so the first question is not the slow one.
     warm_model: bool = True
-    # The gate in front of the model (POST /ask). A question holds one slot for its whole run;
-    # up to `llm_queue_depth` more wait their turn, each for at most `llm_max_wait_seconds`, and
-    # the rest are refused with a 429. Raise the slots only as far as the model server really
-    # runs requests side by side. Slots plus queue depth may be at most MAX_QUESTIONS_IN_GATE.
+    # The gate in front of the model (POST /ask). A question that needs the model holds one slot
+    # from its first model call to the end; up to `llm_queue_depth` more wait their turn, each
+    # for at most `llm_max_wait_seconds`, and the rest are refused with a 429. Raise the slots
+    # only as far as the model server really runs requests side by side. Slots plus queue depth
+    # may be at most MAX_QUESTIONS_IN_GATE.
     llm_parallelism: int = Field(1, ge=1)
     llm_queue_depth: int = Field(3, ge=0)
     llm_max_wait_seconds: float = Field(60.0, ge=0, le=3600)
-    # How many answers to remember (per process, least recently used dropped first). A repeated
-    # question about an unchanged library is answered from here, without the model. 0 turns it off.
-    answer_cache_size: int = Field(1000, ge=0)
+    # How much model output to remember: this many query plans and this many written drafts (per
+    # process, least recently used dropped first), so the same call is not made twice. 0: none.
+    llm_cache_size: int = Field(1000, ge=0)
     log_level: str = "INFO"
 
     @model_validator(mode="after")

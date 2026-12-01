@@ -1,16 +1,16 @@
 """The one entry point for answering a question.
 
-Everything that surrounds the pipeline (the answer cache and the model gate now; rate limits
-later) wraps ``AskService.run``, and a background worker could call the same function, so none of
-that means rewriting the pipeline in ``answer.py``.
+What surrounds the pipeline (the model gate and the model-output cache now; rate limits later)
+is put together in ``AskService.run``, and a background worker could call the same function, so
+none of that means rewriting the pipeline in ``answer.py``.
 """
 
-from contextlib import nullcontext
+from contextlib import ExitStack
 
 import httpx2
 
 from l_space.ask.answer import Answer, answer_question
-from l_space.ask.cache import AnswerCache, CacheKey, normalize_question
+from l_space.ask.cache import ModelCache
 from l_space.ask.gate import LlmGate
 from l_space.library.store import UserLibrary
 from l_space.models.provider import ModelProvider
@@ -39,10 +39,10 @@ class ModelTimedOut(ModelUnavailable):
 class AskService:
     """Answers questions about one user's library with a writer and (optionally) a router model.
 
-    With a ``gate``, only so many questions run at once and the rest wait or are refused.
-    Without one (the CLI: one local process, nobody else waiting) every question runs at once.
-    With a ``cache``, a question already answered from the same books by the same models is
-    answered again without the model, and without a place in the gate.
+    With a ``gate``, only so many questions use the model at once and the rest wait or are
+    refused. Without one (the CLI: one local process, nobody else waiting) none ever waits.
+    With a ``cache``, model output already generated is reused, and a question that needs no
+    model call takes no place in the gate.
     """
 
     def __init__(
@@ -50,7 +50,7 @@ class AskService:
         provider: ModelProvider,
         router: ModelProvider | None = None,
         gate: LlmGate | None = None,
-        cache: AnswerCache | None = None,
+        cache: ModelCache | None = None,
     ):
         self.provider = provider
         self.router = router
@@ -66,37 +66,33 @@ class AskService:
         otherwise. (A writer outage alone is not an error: the pipeline falls back to the plain
         rendered rows.)
 
-        A cached answer comes back with ``cached`` set, the caller's own wording of the question
-        and the timings of the run that produced it.
-
-        This may block while the question waits its turn. No database connection is held then,
-        or during the model calls: each library read opens and closes its own (D8).
+        The question takes one slot in the gate just before its first model call and keeps it
+        to the end, so it queues at most once, possibly after the library has been read (when
+        only the writer is needed). This may block while it waits. No database connection is
+        held then, or during the model calls: each library read opens and closes its own (D8).
         """
         if library.count_books() == 0:
             raise EmptyLibrary("The library is empty")
-        if self.cache is not None:
-            hit = self.cache.get(self._key(user_id, library, question))
-            if hit is not None:
-                return hit.model_copy(update={"question": question, "cached": True})
-        with self.gate.slot(user_id) if self.gate else nullcontext():
-            # Taken now, not before the wait: the library may have changed while queued.
-            key = self._key(user_id, library, question) if self.cache is not None else None
+        # Whatever is entered on ``held`` is left when the block ends, however it ends.
+        with ExitStack() as held:
+            slot_taken = False
+
+            def take_slot() -> None:
+                nonlocal slot_taken
+                if self.gate and not slot_taken:
+                    held.enter_context(self.gate.slot(user_id))
+                    slot_taken = True
+
             try:
-                answer = answer_question(question, library, self.provider, self.router)
+                return answer_question(
+                    question,
+                    library,
+                    self.provider,
+                    self.router,
+                    cache=self.cache,
+                    before_model_call=take_slot,
+                )
             except httpx2.ReadTimeout as exc:
                 raise ModelTimedOut(type(exc).__name__, exc) from exc
             except httpx2.HTTPError as exc:
                 raise ModelUnavailable(type(exc).__name__, exc) from exc
-            # Not kept if an import landed during the run: the answer may mix old and new books.
-            if key is not None and library.version() == key.library_version:
-                self.cache.put(key, answer)
-            return answer
-
-    def _key(self, user_id: int, library: UserLibrary, question: str) -> CacheKey:
-        return CacheKey(
-            user_id,
-            library.version(),
-            normalize_question(question),
-            self.provider.model,
-            (self.router or self.provider).model,
-        )
