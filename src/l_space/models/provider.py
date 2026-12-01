@@ -12,6 +12,8 @@ from l_space.core.settings import Settings
 
 
 class ModelProvider(Protocol):
+    model: str  # the model's name; answers are cached per model
+
     def generate(
         self,
         prompt: str,

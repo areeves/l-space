@@ -1,8 +1,8 @@
 # Multi-user rework (experimental)
 
 **Status:** Phases 0.5 to 2 are merged (data layer on SQLAlchemy Core and Alembic, tenancy,
-authentication, upload import). Phase 3 (gate the model) is in progress: steps 1 to 3 are done
-and step 4 (the answer cache) is next. `main` is still `f9b3d35`.
+authentication, upload import). Phase 3 (gate the model) is in progress: steps 1 to 4 are done
+and step 5 (rate limits) is next. `main` is still `f9b3d35`.
 
 **Branch policy:** `main` stays single-user and `multi-user` is cut from it (at `f9b3d35`,
 after PR #4). Nothing here is promised to merge. The rule: **whenever `main` moves, merge
@@ -143,7 +143,7 @@ Mark each as decided and record the outcome.
   place (keeping `id` and `public_id`), identical rows are skipped, new rows are inserted, and
   books missing from the CSV are deleted. The import returns added / updated / unchanged /
   removed counts. Why: D5's `public_id` needs rows to survive re-imports; skipping unchanged
-  rows will let the library version (the phase 3 cache key; not built yet) change only when
+  rows will let the library version (the phase 3 cache key) change only when
   something really changed; and stable rows leave room for per-book user state (the README's planned
   "correct the recommendations"). No soft-delete until there is per-book state to lose.
 - [x] **D8. Connection strategy on SQLite.** *Decided:* a SQLAlchemy engine (D9) with a pool
@@ -338,7 +338,7 @@ Decisions (Phase 1):
   override it. Confirmed by the author.
 - **Migration `0002` is one-way.** Back up the database first (section 8); no downgrade.
 - Row-level security stays in the Postgres phase; the library-version counter waits for the
-  Phase 3 answer cache, its only consumer.
+  Phase 3 answer cache, its only consumer (added in Phase 3 step 4).
 
 - [x] **Schema.** `users` table (`id`, unique casefolded `username`, `password_hash`,
   `created_at`, `is_admin`, `disabled`). `books.user_id NOT NULL REFERENCES users(id) ON
@@ -358,9 +358,9 @@ Decisions (Phase 1):
   stored `data` blob is identical, insert new rows with a fresh `public_id`, delete the user's
   books that are absent from the CSV (child rows cascade); an updated book's child rows are
   replaced. Duplicate ASINs within one CSV: the last row wins, as today. Return an
-  `ImportResult` with added / updated / unchanged / removed counts. (There is no library
-  version yet: it arrives with the answer cache as `users.library_version`, Alembic `0005`,
-  in Phase 3 step 4, and is bumped by `import_books` there.)
+  `ImportResult` with added / updated / unchanged / removed counts. (The library version,
+  `users.library_version`, came with the answer cache in Phase 3 step 4; `import_books` raises
+  it.)
 - [x] **Use the store, not lists.** `execute(plan, store)` and
   `answer_question(question, store, ...)` replace the `books: list[Book]` parameter (this
   also touches `evals/run.py`, `tests/test_ask_pipeline.py` and `tests/test_ask_executor.py`,
@@ -574,17 +574,23 @@ application where they can be tested and measured. Steps (branches `mu/3-N-...`,
    slot arriving; fairness; release after any exit; and, on a file database with a short pool
    timeout, other routes and an import answering while one question is at the model and another
    waits (D8). Mutation-checked.
-4. [ ] `mu/3-4-answer-cache`: `users.library_version` (Alembic `0005`), bumped inside
+4. [x] `mu/3-4-answer-cache`: `users.library_version` (Alembic `0005`), raised inside
    `import_books` in the same transaction and only when something was added, updated or
-   removed (D7), so re-importing an identical file keeps every cached answer. An in-memory LRU
-   keyed `(user_id, library_version, normalized question, writer model, router model)`,
-   checked before the gate, so a hit never queues. Cached: grounded answers, abstentions and
-   zero-result answers. Not cached: router errors, any fallback from a failed or empty model
-   reply, and answers whose draft failed grounding (a retry may do better, and a bad answer
-   should not live for a day). Answers carry `cached: true` and their timings. Tests: a hit
-   skips the model (a provider that fails if called); a changed import invalidates and an
-   unchanged one does not; two users asking the same words never share an entry; a different
-   model setting does not reuse an entry; every non-cached case above.
+   removed (D7), so re-importing an identical file keeps every cached answer; a CLI import
+   counts too, since the version is in the database. `UserLibrary.version()` reads it.
+   `ask/cache.py`: an in-memory LRU (`L_SPACE_ANSWER_CACHE_SIZE`, default 1000, 0 turns it
+   off) keyed `(user_id, library_version, normalized question, writer model, router model)`,
+   checked after the empty-library check and before the gate, so a hit never queues.
+   Normalizing ignores case, spacing and Unicode composition, not punctuation or wording.
+   Cached: grounded answers, abstentions and zero-result answers. Not cached: router errors,
+   any fallback from a failed or empty model reply, answers whose draft failed grounding, and
+   an answer during whose run the library changed. The key is taken after the wait for a
+   slot, so an import made while queued is the version answered and stored. Entries do not
+   expire by time. A hit has `cached: true`, the caller's wording of the question and the
+   timings of the run that produced it (step 6 must measure a hit's own time separately).
+   `ModelProvider` now has a `model` name. The CLI does not cache. Tests: a hit skips the
+   model and the gate; changed and unchanged imports; user and model isolation; every
+   non-cached case; the version's atomicity; eviction order. Mutation-checked.
 5. [ ] `mu/3-5-rate-limits`: before the gate and the cache. An in-memory token bucket per user
    (capacity 5, one token per 12 s) and a daily quota stored in the database (`ask_usage`
    table, Alembic `0006`, UTC days, default 200; 0 turns a limit off), both 429 with
@@ -673,7 +679,8 @@ migrations are out of the request path (`prepare_database` migrates at startup, 
 `L_SPACE_AUTO_MIGRATE=false` refuses to serve when the schema is out of date). Remaining:
 
 - [ ] **Account data first:** `DELETE /me` (cascades to books, sessions and usage; tested that
-  no row of the user is left) and `GET /me/export` (the user's books as they imported them,
+  no row of the user is left; also drop their cached answers, which otherwise stay in memory
+  until evicted) and `GET /me/export` (the user's books as they imported them,
   plus the account fields, never the password hash).
 - [ ] Pagination on `GET /library/books`: keyset on `(title, public_id)` with a maximum page
   size. The cursor must not carry the internal integer id, which is never exposed (D5); the
@@ -745,7 +752,7 @@ surprise; they are listed so they are not rediscovered.
   refuses a declared size over the limit before reading, but the byte counter gives the same
   response, so no test can tell them apart. The early refusal only saves reading the body.
 - **D-5. In-memory state is per process.** The login throttle, the import lock, and (Phase 3)
-  the gate, and (later in Phase 3) the rate-limit bucket and the answer cache live in one
+  the gate, the answer cache and (later in Phase 3) the rate-limit bucket live in one
   process's memory. With two workers each would enforce its own limits, so since Phase 3
   step 3 the app refuses to start with more than one worker (but see D-8); a shared store (a
   table or advisory locks) lifts that in the Postgres phase.

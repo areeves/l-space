@@ -12,6 +12,7 @@ from l_space.api.auth import router as auth_router
 from l_space.api.limits import BodyLimitMiddleware, UserLocks
 from l_space.api.routes import router
 from l_space.api.throttle import LoginThrottle
+from l_space.ask.cache import AnswerCache
 from l_space.ask.gate import LlmGate
 from l_space.core.settings import get_settings
 from l_space.library.migrate import prepare_database
@@ -102,6 +103,7 @@ def create_app() -> FastAPI:
     app.state.login_throttle = LoginThrottle.from_settings(settings)
     app.state.import_locks = UserLocks()
     app.state.llm_gate = LlmGate.from_settings(settings)
+    app.state.answer_cache = AnswerCache.from_settings(settings)
     app.add_middleware(
         BodyLimitMiddleware, limits={("POST", "/library/import"): settings.max_upload_bytes}
     )

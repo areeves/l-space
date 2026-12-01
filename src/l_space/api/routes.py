@@ -6,6 +6,7 @@ from pydantic import BaseModel, Field
 
 from l_space.api.deps import (  # noqa: F401  (current_user, get_library, get_store re-exported)
     current_user,
+    get_answer_cache,
     get_import_locks,
     get_library,
     get_llm_gate,
@@ -14,6 +15,7 @@ from l_space.api.deps import (  # noqa: F401  (current_user, get_library, get_st
 from l_space.api.limits import UserLocks
 from l_space.api.schemas import BookOut, ImportOut
 from l_space.ask.answer import Answer
+from l_space.ask.cache import AnswerCache
 from l_space.ask.gate import GateRefused, LlmGate
 from l_space.ask.service import AskService, EmptyLibrary, ModelTimedOut, ModelUnavailable
 from l_space.core.settings import Settings, get_settings
@@ -103,8 +105,9 @@ def get_ask_service(
     provider: ModelProvider = Depends(get_provider),
     router_provider: ModelProvider = Depends(get_router_provider),
     gate: LlmGate = Depends(get_llm_gate),
+    cache: AnswerCache = Depends(get_answer_cache),
 ) -> AskService:
-    return AskService(provider, router_provider, gate)
+    return AskService(provider, router_provider, gate, cache)
 
 
 @router.post("/ask", response_model=Answer)
@@ -113,9 +116,12 @@ def ask(
     library: UserLibrary = Depends(get_library),
     service: AskService = Depends(get_ask_service),
 ) -> Answer:
-    """Ask a question about the caller's books. The model answers only so many questions at
-    once: further ones wait their turn, and when the queue is full, the wait runs too long or the
-    caller already has a question in progress the answer is a 429 with ``Retry-After``."""
+    """Ask a question about the caller's books. A question asked before, with the library and
+    models unchanged, is answered at once from memory (``cached`` is true).
+
+    The model answers only so many questions at once: further ones wait their turn, and when
+    the queue is full, the wait runs too long or the caller already has a question in progress
+    the answer is a 429 with ``Retry-After``."""
     try:
         return service.run(library.user_id, library, body.question)
     except GateRefused as exc:

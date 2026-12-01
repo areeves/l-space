@@ -370,3 +370,19 @@ def test_the_default_owner_setting_and_the_cli_flag(tmp_path, monkeypatch):
     engine_b = create_db_engine(f"sqlite:///{tmp_path / 'b.db'}")
     assert owners(engine_b)[0][:2] == ("Flagged", "flagged")  # the flag beats the setting
     engine_b.dispose()
+
+
+def test_existing_accounts_start_at_library_version_zero(engine):
+    with engine.begin() as conn:
+        command.upgrade(alembic_config(conn), "0004")
+        conn.exec_driver_sql(
+            "INSERT INTO users (username, username_cf, created_at) "
+            "VALUES ('Ann', 'ann', '2026-01-01 00:00:00')"
+        )
+    migrate(engine)
+    store = SqlLibraryStore(engine)
+    assert store.for_user(store.find_user("ann").id).version() == 0
+    assert store.create_user("next").id > store.find_user("ann").id
+    with engine.connect() as conn:  # still the autoincrement table: ids are never reused
+        ddl = conn.exec_driver_sql("SELECT sql FROM sqlite_master WHERE name = 'users'").scalar()
+    assert "AUTOINCREMENT" in ddl

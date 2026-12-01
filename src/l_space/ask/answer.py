@@ -42,6 +42,8 @@ class Answer(BaseModel):
     used_fallback: bool = False
     ungrounded_terms: list[str] = Field(default_factory=list)
     router_error: str | None = None
+    # True when this is an earlier answer to the same question; the timings are from that run.
+    cached: bool = False
     timings_ms: dict[str, float] = Field(default_factory=dict)
 
 

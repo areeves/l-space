@@ -71,6 +71,9 @@ class Settings(BaseSettings):
     llm_parallelism: int = Field(1, ge=1)
     llm_queue_depth: int = Field(3, ge=0)
     llm_max_wait_seconds: float = Field(60.0, ge=0, le=3600)
+    # How many answers to remember (per process, least recently used dropped first). A repeated
+    # question about an unchanged library is answered from here, without the model. 0 turns it off.
+    answer_cache_size: int = Field(1000, ge=0)
     log_level: str = "INFO"
 
     @model_validator(mode="after")
