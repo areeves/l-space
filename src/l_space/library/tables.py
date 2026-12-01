@@ -19,12 +19,14 @@ from sqlalchemy import (
     Boolean,
     CheckConstraint,
     Column,
+    Date,
     DateTime,
     ForeignKey,
     ForeignKeyConstraint,
     Index,
     Integer,
     MetaData,
+    PrimaryKeyConstraint,
     Table,
     Text,
     UniqueConstraint,
@@ -77,6 +79,17 @@ sessions = Table(
     ForeignKeyConstraint(["user_id"], ["users.id"], ondelete="CASCADE"),
     Index("idx_sessions_user", "user_id"),
     sqlite_autoincrement=True,
+)
+
+# Questions that used the model, counted per user and UTC day for the daily quota.
+ask_usage = Table(
+    "ask_usage",
+    metadata,
+    Column("user_id", Integer, nullable=False),
+    Column("day", Date, nullable=False),
+    Column("used", Integer, nullable=False),
+    PrimaryKeyConstraint("user_id", "day"),
+    ForeignKeyConstraint(["user_id"], ["users.id"], ondelete="CASCADE"),
 )
 
 # REAL is SQLite's 8-byte float; on Postgres it is a 4-byte float, which holds ratings and

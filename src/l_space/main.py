@@ -14,6 +14,7 @@ from l_space.api.routes import router
 from l_space.api.throttle import LoginThrottle
 from l_space.ask.cache import ModelCache
 from l_space.ask.gate import LlmGate
+from l_space.ask.ratelimit import TokenBucket
 from l_space.core.settings import get_settings
 from l_space.library.migrate import prepare_database
 from l_space.library.store import LibraryStore, SessionPolicy
@@ -30,9 +31,10 @@ WORKER_COUNT_VARIABLES = ("WEB_CONCURRENCY", "UVICORN_WORKERS")
 def require_single_worker(environ: Mapping[str, str]) -> None:
     """Refuse to run as one of several workers.
 
-    The model gate, the login throttle and the import lock live in one process's memory, so each
-    extra worker would enforce limits of its own (and keep its own model cache). A ``--workers``
-    flag typed on the command line is not visible from inside the app and is not caught here.
+    The model gate, the rate limit's buckets, the login throttle and the import lock live in one
+    process's memory, so each extra worker would enforce limits of its own (and keep its own
+    model cache). A ``--workers`` flag typed on the command line is not visible from inside the
+    app and is not caught here.
     """
     for name in WORKER_COUNT_VARIABLES:
         value = environ.get(name, "").strip()
@@ -104,6 +106,7 @@ def create_app() -> FastAPI:
     app.state.import_locks = UserLocks()
     app.state.llm_gate = LlmGate.from_settings(settings)
     app.state.model_cache = ModelCache.from_settings(settings)
+    app.state.ask_bucket = TokenBucket.from_settings(settings)
     app.add_middleware(
         BodyLimitMiddleware, limits={("POST", "/library/import"): settings.max_upload_bytes}
     )

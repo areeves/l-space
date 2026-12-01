@@ -17,6 +17,10 @@ services:
       L_SPACE_LLM_MAX_WAIT_SECONDS: ${L_SPACE_LLM_MAX_WAIT_SECONDS:-60}
       # Query plans and written drafts kept in memory, this many of each (0: none)
       L_SPACE_LLM_CACHE_SIZE: ${L_SPACE_LLM_CACHE_SIZE:-1000}
+      # Limits per account on questions: burst, refill seconds, daily quota (see the README)
+      L_SPACE_ASK_BURST: ${L_SPACE_ASK_BURST:-5}
+      L_SPACE_ASK_REFILL_SECONDS: ${L_SPACE_ASK_REFILL_SECONDS:-12}
+      L_SPACE_ASK_DAILY_QUOTA: ${L_SPACE_ASK_DAILY_QUOTA:-200}
     volumes:
       - ./data:/app/data
     depends_on:
