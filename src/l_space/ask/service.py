@@ -1,13 +1,16 @@
 """The one entry point for answering a question.
 
-Everything that surrounds the pipeline (the cache, the model gate, rate limits) will wrap
-``AskService.run``, and a background worker could call the same function, so none of that means
-rewriting the pipeline in ``answer.py``.
+Everything that surrounds the pipeline (the model gate now; the cache and rate limits later)
+wraps ``AskService.run``, and a background worker could call the same function, so none of that
+means rewriting the pipeline in ``answer.py``.
 """
+
+from contextlib import nullcontext
 
 import httpx2
 
 from l_space.ask.answer import Answer, answer_question
+from l_space.ask.gate import LlmGate
 from l_space.library.store import UserLibrary
 from l_space.models.provider import ModelProvider
 
@@ -33,25 +36,40 @@ class ModelTimedOut(ModelUnavailable):
 
 
 class AskService:
-    """Answers questions about one user's library with a writer and (optionally) a router model."""
+    """Answers questions about one user's library with a writer and (optionally) a router model.
 
-    def __init__(self, provider: ModelProvider, router: ModelProvider | None = None):
+    With a ``gate``, only so many questions run at once and the rest wait or are refused.
+    Without one (the CLI: one local process, nobody else waiting) every question runs at once.
+    """
+
+    def __init__(
+        self,
+        provider: ModelProvider,
+        router: ModelProvider | None = None,
+        gate: LlmGate | None = None,
+    ):
         self.provider = provider
         self.router = router
+        self.gate = gate
 
     def run(self, user_id: int, library: UserLibrary, question: str) -> Answer:
         """Answer ``question`` from ``library``, which belongs to ``user_id``.
 
-        Raises ``EmptyLibrary`` for a library with no books, ``ModelTimedOut`` when the model
-        took too long to answer, and ``ModelUnavailable`` when the backend fails otherwise. (A writer outage alone is not an error: the pipeline falls
-        back to the plain rendered rows.) ``user_id`` is not used yet; it is the key the cache,
-        the gate and the rate limits will need.
+        Raises ``EmptyLibrary`` for a library with no books (without taking a place in the
+        gate), ``GateRefused`` when the gate will not take the question, ``ModelTimedOut`` when
+        the model took too long to answer, and ``ModelUnavailable`` when the backend fails
+        otherwise. (A writer outage alone is not an error: the pipeline falls back to the plain
+        rendered rows.)
+
+        This may block while the question waits its turn. No database connection is held then,
+        or during the model calls: each library read opens and closes its own (D8).
         """
         if library.count_books() == 0:
             raise EmptyLibrary("The library is empty")
-        try:
-            return answer_question(question, library, self.provider, self.router)
-        except httpx2.ReadTimeout as exc:
-            raise ModelTimedOut(type(exc).__name__, exc) from exc
-        except httpx2.HTTPError as exc:
-            raise ModelUnavailable(type(exc).__name__, exc) from exc
+        with self.gate.slot(user_id) if self.gate else nullcontext():
+            try:
+                return answer_question(question, library, self.provider, self.router)
+            except httpx2.ReadTimeout as exc:
+                raise ModelTimedOut(type(exc).__name__, exc) from exc
+            except httpx2.HTTPError as exc:
+                raise ModelUnavailable(type(exc).__name__, exc) from exc

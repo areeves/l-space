@@ -2,8 +2,13 @@
 
 from pathlib import Path
 
+from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy import URL, make_url
+
+# Each question in the gate or its queue occupies one of the server's 40 request threads. This
+# cap on slots plus queue depth leaves some for every other route.
+MAX_QUESTIONS_IN_GATE = 32
 
 
 class Settings(BaseSettings):
@@ -59,7 +64,24 @@ class Settings(BaseSettings):
     ollama_keep_alive: str = "30m"
     # Load the models in the background at startup so the first question is not the slow one.
     warm_model: bool = True
+    # The gate in front of the model (POST /ask). A question holds one slot for its whole run;
+    # up to `llm_queue_depth` more wait their turn, each for at most `llm_max_wait_seconds`, and
+    # the rest are refused with a 429. Raise the slots only as far as the model server really
+    # runs requests side by side. Slots plus queue depth may be at most MAX_QUESTIONS_IN_GATE.
+    llm_parallelism: int = Field(1, ge=1)
+    llm_queue_depth: int = Field(3, ge=0)
+    llm_max_wait_seconds: float = Field(60.0, ge=0, le=3600)
     log_level: str = "INFO"
+
+    @model_validator(mode="after")
+    def _leave_threads_for_other_routes(self) -> "Settings":
+        total = self.llm_parallelism + self.llm_queue_depth
+        if total > MAX_QUESTIONS_IN_GATE:
+            raise ValueError(
+                f"llm_parallelism + llm_queue_depth is {total}; the most allowed is "
+                f"{MAX_QUESTIONS_IN_GATE}, so that questions cannot take every request thread"
+            )
+        return self
 
     def sqlalchemy_url(self) -> URL:
         """The database URL: ``database_url`` if set, otherwise SQLite at ``db_path``."""

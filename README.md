@@ -177,6 +177,19 @@ the slow one. Waiting for the connection is limited to 5 s (`L_SPACE_OLLAMA_CONN
 and the model may stay silent for 120 s (`L_SPACE_OLLAMA_TIMEOUT`). A refused connection is
 a 503 and a model that takes too long is a 504 on `POST /ask`.
 
+The model is shared by every account, so `POST /ask` passes through a gate. One question runs at
+a time (`L_SPACE_LLM_PARALLELISM`) and up to 3 more wait their turn, first come, first served
+(`L_SPACE_LLM_QUEUE_DEPTH`), each for at most 60 s (`L_SPACE_LLM_MAX_WAIT_SECONDS`). A 429 means
+the queue is full, the wait ran too long, or you already have a question in progress; its detail
+says which, and `Retry-After` estimates when to try again from recent run times. Raise the
+parallelism only as far as Ollama really runs requests side by side (`OLLAMA_NUM_PARALLEL`).
+Parallelism plus queue depth may be at most 32, because each of those questions occupies one of
+the server's 40 request threads. `l-space ask` is not gated.
+
+The gate, the login limits and the import lock live in the server's memory, so the app runs as
+**one worker**: it refuses to start when `WEB_CONCURRENCY` or `UVICORN_WORKERS` asks for more.
+It cannot see a `--workers` flag typed on the command line, so don't pass one above 1.
+
 `--show-plan` prints the plan, whether the draft passed the check, and timings. Recommendation
 and "what happens in this book" questions are deliberately `unsupported` for now.
 

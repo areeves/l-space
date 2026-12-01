@@ -5,6 +5,7 @@ from fastapi.security import OAuth2PasswordBearer
 
 from l_space.api.limits import UserLocks
 from l_space.api.throttle import LoginThrottle
+from l_space.ask.gate import LlmGate
 from l_space.core.settings import Settings, get_settings
 from l_space.library.store import LibraryStore, SessionPolicy, User, UserLibrary
 
@@ -27,6 +28,11 @@ def get_login_throttle(request: Request) -> LoginThrottle:
 
 def get_import_locks(request: Request) -> UserLocks:
     return request.app.state.import_locks
+
+
+def get_llm_gate(request: Request) -> LlmGate:
+    """The one gate in front of the model, shared by the whole app (built in ``create_app``)."""
+    return request.app.state.llm_gate
 
 
 def not_authenticated() -> HTTPException:

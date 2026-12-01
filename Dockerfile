@@ -12,4 +12,5 @@ COPY evals ./evals
 COPY tests ./tests
 
 EXPOSE 8000
-CMD ["uvicorn", "l_space.main:app", "--host", "0.0.0.0", "--port", "8000"]
+# One worker only: the limits on the model, logins and imports are kept in the process's memory.
+CMD ["uvicorn", "l_space.main:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "1"]

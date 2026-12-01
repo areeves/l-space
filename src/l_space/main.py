@@ -1,6 +1,7 @@
 import logging
+import os
 import threading
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Mapping
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
@@ -11,6 +12,7 @@ from l_space.api.auth import router as auth_router
 from l_space.api.limits import BodyLimitMiddleware, UserLocks
 from l_space.api.routes import router
 from l_space.api.throttle import LoginThrottle
+from l_space.ask.gate import LlmGate
 from l_space.core.settings import get_settings
 from l_space.library.migrate import prepare_database
 from l_space.library.store import LibraryStore, SessionPolicy
@@ -19,8 +21,36 @@ from l_space.models.provider import from_settings, router_from_settings
 log = logging.getLogger(__name__)
 
 
+# Where a worker count can come from in the environment: WEB_CONCURRENCY is read by uvicorn and
+# gunicorn, UVICORN_WORKERS stands in for uvicorn's --workers option.
+WORKER_COUNT_VARIABLES = ("WEB_CONCURRENCY", "UVICORN_WORKERS")
+
+
+def require_single_worker(environ: Mapping[str, str]) -> None:
+    """Refuse to run as one of several workers.
+
+    The model gate, the login throttle and the import lock live in one process's memory, so each
+    extra worker would enforce limits of its own. A ``--workers`` flag typed on the command line
+    is not visible from inside the app and is not caught here.
+    """
+    for name in WORKER_COUNT_VARIABLES:
+        value = environ.get(name, "").strip()
+        if not value:
+            continue
+        try:
+            workers = int(value)
+        except ValueError:
+            raise RuntimeError(f"{name} must be a whole number, not {value!r}") from None
+        if workers > 1:
+            raise RuntimeError(
+                f"l-space runs with one worker only, but {name} is {workers}. Its limits on the "
+                f"model, logins and imports are per process. Unset {name} or set it to 1."
+            )
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+    require_single_worker(os.environ)  # before anything touches the database
     settings = get_settings()
     prepare_database(settings)
     # Housekeeping: sessions that can never work again are only clutter.
@@ -71,6 +101,7 @@ def create_app() -> FastAPI:
     app.state.router = router_from_settings(settings, app.state.writer)
     app.state.login_throttle = LoginThrottle.from_settings(settings)
     app.state.import_locks = UserLocks()
+    app.state.llm_gate = LlmGate.from_settings(settings)
     app.add_middleware(
         BodyLimitMiddleware, limits={("POST", "/library/import"): settings.max_upload_bytes}
     )

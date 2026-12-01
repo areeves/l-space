@@ -1,8 +1,8 @@
 # Multi-user rework (experimental)
 
 **Status:** Phases 0.5 to 2 are merged (data layer on SQLAlchemy Core and Alembic, tenancy,
-authentication, upload import). Phase 3 (gate the model) is next and is broken into steps
-below. `main` is still `f9b3d35`.
+authentication, upload import). Phase 3 (gate the model) is in progress: steps 1 to 3 are done
+and step 4 (the answer cache) is next. `main` is still `f9b3d35`.
 
 **Branch policy:** `main` stays single-user and `multi-user` is cut from it (at `f9b3d35`,
 after PR #4). Nothing here is promised to merge. The rule: **whenever `main` moves, merge
@@ -556,20 +556,24 @@ application where they can be tested and measured. Steps (branches `mu/3-N-...`,
    silent) and a refused connection; the app serving while the model call is still blocked,
    and starting with the model down. Not covered by a test: a real connect timeout (needs an
    unroutable address, which varies by network); the configured value is asserted instead.
-3. [ ] `mu/3-3-llm-gate`: `LlmGate` in the service. One slot covers a whole `/ask` (router and
-   writer together), so a question is not queued twice. `L_SPACE_LLM_PARALLELISM` slots
-   (default 1), a FIFO wait queue at most `L_SPACE_LLM_QUEUE_DEPTH` deep (default 3), a
-   `L_SPACE_LLM_MAX_WAIT_SECONDS` limit on waiting, and at most one question per user in the
-   gate or queue. Refusals are 429 with `Retry-After` (queue full, waited too long, or "you
-   already have a question running"), the estimate coming from recent run times, and the
-   configured maximum wait (60 s) until there are samples. Also in this step: **refuse to
-   start with more than one worker** (the gate, like the throttle and import lock, is per
-   process): check `WEB_CONCURRENCY` (the variable uvicorn and gunicorn read) at startup,
-   pin `--workers 1` in the Dockerfile command, and test the check. The slot is
-   released on any exit. Tests with a `FakeProvider` that blocks: N admitted and the rest
-   refused; strict FIFO order; the wait limit; one user cannot fill the queue (fairness);
-   release after an exception; and while a question is held in the gate, other routes and the
-   database still answer (no connection is held across the wait or the model call; D8).
+3. [x] `mu/3-3-llm-gate`: `ask/gate.py`, `LlmGate`, held by `AskService`. One slot covers a
+   whole `/ask` (router and writer together), so a question is not queued twice.
+   `L_SPACE_LLM_PARALLELISM` slots (default 1), a FIFO wait queue at most
+   `L_SPACE_LLM_QUEUE_DEPTH` deep (default 3; a freed slot passes straight to the head of the
+   queue, so a newcomer cannot overtake), a `L_SPACE_LLM_MAX_WAIT_SECONDS` limit on waiting
+   (default 60), and at most one question per user in the gate or queue. Refusals are 429 with
+   `Retry-After` (queue full, waited too long, or "you already have a question running"). The
+   estimate comes from the median of the last 20 runs that ended normally (a backend that fails
+   at once must not make it look quick), and is the configured maximum wait until there is one.
+   The empty-library check stays in front of the gate. Settings that would let questions take
+   most of the request threads are refused (parallelism plus depth at most 32, added in this
+   step). The app **refuses to start with more than one worker**: `WEB_CONCURRENCY` and
+   `UVICORN_WORKERS` are checked before the database is touched, and the Dockerfile pins
+   `--workers 1`. A `--workers` flag on the command line is not detected (D-8). The CLI is not
+   gated. Tests: slots, queue and refusals; strict FIFO; the wait limit and its race with a
+   slot arriving; fairness; release after any exit; and, on a file database with a short pool
+   timeout, other routes and an import answering while one question is at the model and another
+   waits (D8). Mutation-checked.
 4. [ ] `mu/3-4-answer-cache`: `users.library_version` (Alembic `0005`), bumped inside
    `import_books` in the same transaction and only when something was added, updated or
    removed (D7), so re-importing an identical file keeps every cached answer. An in-memory LRU
@@ -741,13 +745,23 @@ surprise; they are listed so they are not rediscovered.
   refuses a declared size over the limit before reading, but the byte counter gives the same
   response, so no test can tell them apart. The early refusal only saves reading the body.
 - **D-5. In-memory state is per process.** The login throttle, the import lock, and (Phase 3)
-  the gate, the rate-limit bucket and the answer cache live in one process's memory. With
-  two workers each would enforce its own limits. Phase 3 step 3 makes the app refuse to
-  start with more than one worker; a shared store (a table or advisory locks) lifts that in
-  the Postgres phase.
+  the gate, and (later in Phase 3) the rate-limit bucket and the answer cache live in one
+  process's memory. With two workers each would enforce its own limits, so since Phase 3
+  step 3 the app refuses to start with more than one worker (but see D-8); a shared store (a
+  table or advisory locks) lifts that in the Postgres phase.
 - **D-6. Empty libraries and the CLI.** `UserLibrary.import_books([])` still empties a
   library by design (the guard is in `ingestion/service.py`, above the store). Anything new
   that calls the store directly must go through the service.
+- **D-7. An abandoned question still runs.** The routes are synchronous, so a client that
+  disconnects is not noticed: its question keeps its place in the queue, then calls the model,
+  and until it ends the same user is told they already have one running. A slot has no overall
+  time limit either, only the read timeout per model call (two router attempts and the writer,
+  so up to about three times `L_SPACE_OLLAMA_TIMEOUT`). Fix if step 6's numbers show slots
+  wasted this way (disconnect detection needs an async route, or the job API).
+- **D-8. `--workers` on the command line is not detected.** The one-worker check reads the
+  environment; `uvicorn --workers 2` or `gunicorn -w 2` start two workers that cannot tell.
+  The Dockerfile pins 1. A lock held by the running process (a file lock, or a database
+  advisory lock in the Postgres phase) would close this.
 
 ---
 

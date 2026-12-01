@@ -8,11 +8,13 @@ from l_space.api.deps import (  # noqa: F401  (current_user, get_library, get_st
     current_user,
     get_import_locks,
     get_library,
+    get_llm_gate,
     get_store,
 )
 from l_space.api.limits import UserLocks
 from l_space.api.schemas import BookOut, ImportOut
 from l_space.ask.answer import Answer
+from l_space.ask.gate import GateRefused, LlmGate
 from l_space.ask.service import AskService, EmptyLibrary, ModelTimedOut, ModelUnavailable
 from l_space.core.settings import Settings, get_settings
 from l_space.ingestion.loaders import InvalidLibraryFile
@@ -100,8 +102,9 @@ def series_gaps(library: UserLibrary = Depends(get_library)):
 def get_ask_service(
     provider: ModelProvider = Depends(get_provider),
     router_provider: ModelProvider = Depends(get_router_provider),
+    gate: LlmGate = Depends(get_llm_gate),
 ) -> AskService:
-    return AskService(provider, router_provider)
+    return AskService(provider, router_provider, gate)
 
 
 @router.post("/ask", response_model=Answer)
@@ -110,8 +113,15 @@ def ask(
     library: UserLibrary = Depends(get_library),
     service: AskService = Depends(get_ask_service),
 ) -> Answer:
+    """Ask a question about the caller's books. The model answers only so many questions at
+    once: further ones wait their turn, and when the queue is full, the wait runs too long or the
+    caller already has a question in progress the answer is a 429 with ``Retry-After``."""
     try:
         return service.run(library.user_id, library, body.question)
+    except GateRefused as exc:
+        raise HTTPException(
+            status_code=429, detail=exc.detail, headers={"Retry-After": str(exc.retry_after)}
+        ) from exc
     except EmptyLibrary as exc:
         raise HTTPException(
             status_code=409, detail="The library is empty. Import a CSV first."
