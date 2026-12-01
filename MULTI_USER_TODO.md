@@ -1,8 +1,8 @@
 # Multi-user rework (experimental)
 
 **Status:** Phases 0.5 to 2 are merged (data layer on SQLAlchemy Core and Alembic, tenancy,
-authentication, upload import). Phase 3 (gate the model) is in progress: steps 1 to 4 are done
-and step 5 (rate limits) is next. `main` is still `f9b3d35`.
+authentication, upload import). Phase 3 (gate the model) is in progress: steps 1 to 5 are done
+and step 6 (observability) is next. `main` is still `f9b3d35`.
 
 **Branch policy:** `main` stays single-user and `multi-user` is cut from it (at `f9b3d35`,
 after PR #4). Nothing here is promised to merge. The rule: **whenever `main` moves, merge
@@ -598,17 +598,29 @@ application where they can be tested and measured. Steps (branches `mu/3-N-...`,
    name. The CLI does not cache. Tests: each call skipped or made; user, model and row changes;
    every rejected output; the slot taken late, once, and returned after failures; no database
    connection held while queued for the writer; eviction order. Mutation-checked.
-5. [ ] `mu/3-5-rate-limits`: before the gate and the caches. An in-memory token bucket per user
-   (capacity 5, one token per 12 s) and a daily quota stored in the database (`ask_usage`
-   table, Alembic `0006`, UTC days, default 200; 0 turns a limit off), both 429 with
-   `Retry-After` (the quota's is the time to the next UTC midnight). A question that needs no
-   model call costs a bucket token but no quota. Whether it needs one is only known at its first
-   call, so the quota is charged there (the `before_model_call` hook), once the gate has let it
-   in. Charging: a question the gate refuses (429) still costs a bucket token,
-   so hammering a full queue is not free, but never costs quota; a model outage (503, 504)
-   costs neither, and its bucket token is given back. Tests with injected clocks: refill, burst, quota rollover at UTC midnight, the
-   quota surviving a restart, one user's limits never touching another's, concurrent requests
-   unable to spend the same quota twice.
+5. [x] `mu/3-5-rate-limits`: `ask/ratelimit.py`, both held by `AskService` and both a 429 with
+   `Retry-After`; per user, the same for administrators.
+   - **`TokenBucket`** (in memory): `L_SPACE_ASK_BURST` questions at once (default 5), then one
+     more every `L_SPACE_ASK_REFILL_SECONDS` (12). Taken before anything but the empty-library
+     check, so every question costs a token, cached or not; a refused take spends nothing.
+   - **`DailyQuota`** (in the database): `L_SPACE_ASK_DAILY_QUOTA` (200) questions per UTC day
+     that use the model, in the new table `ask_usage` (Alembic `0006`; one row per user and
+     day used, removed with the account). `Retry-After` is the time to the next UTC midnight.
+     It is looked at before the question joins the gate's queue, so nobody waits only to be
+     refused, and charged once the gate has let it in, ahead of the first model call
+     (`before_model_call`), with the test and the count as one step. A question needing no model
+     call is not charged and still answered when the quota is used up.
+   - **Charging:** a question the gate refuses costs a token (hammering a full queue is not
+     free) but no quota, as does one the quota itself refuses. One that ends in a 503 or 504
+     gets its token and its quota back, the quota on the day it was charged. A writer failure
+     that still answers with the rows (200) is charged, as is a question that ends in a bug
+     (500). An empty library (409) costs nothing. An account deleted while its question waits
+     gets a 401.
+   - `0006` revises `0004`: the number `0005` belonged to the dropped library version (step 4)
+     and is not reused, so a database still at it is refused by name.
+   - The CLI has no limits. Tests with injected clocks: refill, burst, rounding, rollover at UTC
+     midnight, other time zones, survival across a restart, user isolation, racing takes and
+     charges, every charging rule, and the upgrade from `0004`. Mutation-checked.
 6. [ ] `mu/3-6-observability`: `queue_wait` in `timings_ms`; one structured log line per
    question (user id, queue depth at entry, wait, total, outcome, plan cached, draft cached);
    in-memory counters (asked, plan hits, draft hits, answered with no model call, each 429
@@ -646,7 +658,8 @@ Decisions (Phase 3), proposed; change any before the step that needs it:
   tested against Ollama), but "only checked output is kept" is the simpler rule to trust.
 - **Rate limits:** bucket 5 and one token per 12 s; 200 questions per UTC day; the same for
   every account, administrators included (an admin who needs more can raise the setting).
-  A gate 429 charges the bucket but not the quota; 503 and 504 charge neither.
+  A gate 429 charges the bucket but not the quota; 503 and 504 charge neither. A 200 that fell
+  back to the plain rows because the writer failed is charged (step 5).
 - **Cold-start `Retry-After`** is the configured maximum wait (60 s) until the gate has run-time
   samples, then an estimate from them.
 - **One worker only:** the app refuses to start with more than one (step 3).
@@ -767,8 +780,7 @@ surprise; they are listed so they are not rediscovered.
   refuses a declared size over the limit before reading, but the byte counter gives the same
   response, so no test can tell them apart. The early refusal only saves reading the body.
 - **D-5. In-memory state is per process.** The login throttle, the import lock, and (Phase 3)
-  the gate, the model-output cache and (later in Phase 3) the rate-limit bucket live in one
-  process's memory. With two workers each would enforce its own limits, so since Phase 3
+  the gate, the model-output cache and the rate-limit buckets live in one process's memory. With two workers each would enforce its own limits, so since Phase 3
   step 3 the app refuses to start with more than one worker (but see D-8); a shared store (a
   table or advisory locks) lifts that in the Postgres phase.
 - **D-6. Empty libraries and the CLI.** `UserLibrary.import_books([])` still empties a
@@ -793,7 +805,7 @@ surprise; they are listed so they are not rediscovered.
 - [x] No object is addressed by a guessable id without an ownership check (D5).
 - [x] Auth required on every route except an explicit public allowlist, enforced by a test.
 - [x] Upload limits: size, row count, field size, encoding; no server paths in errors.
-- [ ] Rate limits and quotas on login and on `/ask`.
+- [x] Rate limits and quotas on login and on `/ask`.
 - [x] Passwords: argon2, throttled login, hashed and revocable session tokens; CSRF
   protection only if cookie transport is added later.
 - [ ] CORS allowlist; secrets from the environment only; no secrets in the image.
@@ -801,7 +813,7 @@ surprise; they are listed so they are not rediscovered.
 - [ ] Prompt injection: imported titles and blurbs reach the writer prompt. With correct
   scoping the blast radius is the user's own data, and the grounding check stays in place.
   Re-verify that nothing from another user can enter a prompt.
-- [ ] LLM cost control: queue bounds, quotas, model-output cache.
+- [x] LLM cost control: queue bounds, quotas, model-output cache.
 - [ ] Account deletion removes all of a user's rows.
 - [ ] Ollama is not reachable from outside the compose network.
 

@@ -75,6 +75,12 @@ class Settings(BaseSettings):
     # How much model output to remember: this many query plans and this many written drafts (per
     # process, least recently used dropped first), so the same call is not made twice. 0: none.
     llm_cache_size: int = Field(1000, ge=0)
+    # Limits per user on POST /ask. A user may ask `ask_burst` questions at once, then one more
+    # every `ask_refill_seconds` (kept in this process's memory); and `ask_daily_quota` questions
+    # that use the model per UTC day (counted in the database). 0 turns either limit off.
+    ask_burst: int = Field(5, ge=0)
+    ask_refill_seconds: float = Field(12.0, gt=0, le=86400)
+    ask_daily_quota: int = Field(200, ge=0)
     log_level: str = "INFO"
 
     @model_validator(mode="after")

@@ -180,11 +180,12 @@ a 503 and a model that takes too long is a 504 on `POST /ask`.
 The model is shared by every account, so a question on `POST /ask` that needs it passes through
 a gate. One question uses the model at a time (`L_SPACE_LLM_PARALLELISM`) and up to 3 more wait
 their turn, first come, first served (`L_SPACE_LLM_QUEUE_DEPTH`), each for at most 60 s
-(`L_SPACE_LLM_MAX_WAIT_SECONDS`). A 429 means the queue is full, the wait ran too long, or you already have a question in progress; its detail
-says which, and `Retry-After` estimates when to try again from recent run times. Raise the
-parallelism only as far as Ollama really runs requests side by side (`OLLAMA_NUM_PARALLEL`).
-Parallelism plus queue depth may be at most 32, because each of those questions occupies one of
-the server's 40 request threads. `l-space ask` is not gated.
+(`L_SPACE_LLM_MAX_WAIT_SECONDS`). A 429 from the gate means the queue is full, the wait ran too
+long, or you already have a question in progress; its detail says which, and `Retry-After`
+estimates when to try again from recent run times. Raise the parallelism only as far as Ollama
+really runs requests side by side (`OLLAMA_NUM_PARALLEL`). Parallelism plus queue depth may be
+at most 32, because each of those questions occupies one of the server's 40 request threads.
+`l-space ask` is not gated.
 
 Model output is reused instead of generated again. The database queries are not cached:
 they run on every question, so a change to your books shows without anything being cleared.
@@ -203,8 +204,24 @@ that needs no model call never waits at the gate. The server keeps the 1000 most
 plans and as many drafts (`L_SPACE_LLM_CACHE_SIZE`, 0 for none) until a restart. `l-space ask`
 does not cache.
 
-The gate, the model cache, the login limits and the import lock live in the server's memory,
-so the app runs as **one worker**: it refuses to start when `WEB_CONCURRENCY` or
+Each account also has two limits of its own on `POST /ask`, the same for administrators:
+
+| Limit | Default | Counts | Settings |
+| --- | --- | --- | --- |
+| Burst | 5 at once, then one more every 12 s | every question, cached or not | `L_SPACE_ASK_BURST`, `L_SPACE_ASK_REFILL_SECONDS` |
+| Daily quota | 200 per UTC day | only questions that use the model | `L_SPACE_ASK_DAILY_QUOTA` |
+
+Setting `L_SPACE_ASK_BURST` or `L_SPACE_ASK_DAILY_QUOTA` to 0 turns that limit off. Over
+either one the answer is a 429 whose detail says which, with `Retry-After` (for the quota,
+the time to the next midnight UTC); cached answers still come once the quota is used up. A
+question the gate refuses counts against the burst limit but not the quota, and one that fails
+because the model is unreachable or too slow (503, 504) counts against neither. If only the
+writing step fails, you still get the rows, and the question counts. An empty library (409)
+costs nothing. The quota's count is stored in the database, so it survives a restart; the burst
+limit starts fresh. `l-space ask` has no limits.
+
+The gate, the model cache, the burst and login limits and the import lock live in the server's
+memory, so the app runs as **one worker**: it refuses to start when `WEB_CONCURRENCY` or
 `UVICORN_WORKERS` asks for more.
 It cannot see a `--workers` flag typed on the command line, so don't pass one above 1.
 

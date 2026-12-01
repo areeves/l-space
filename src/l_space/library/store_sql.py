@@ -14,7 +14,7 @@ import hashlib
 import secrets
 from collections.abc import Iterable
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 
 from sqlalchemy import (
     Connection,
@@ -452,6 +452,44 @@ class SqlLibraryStore(LibraryStore):
             )
         return gone.rowcount
 
+    def questions_used(self, user_id: int, day: date) -> int:
+        u = tables.ask_usage
+        query = select(u.c.used).where(u.c.user_id == user_id, u.c.day == day)
+        with self.engine.connect() as conn:
+            return conn.execute(query).scalar_one_or_none() or 0
+
+    def charge_question(self, user_id: int, day: date, limit: int) -> bool:
+        if limit < 1:
+            return False
+        u = tables.ask_usage
+        today = and_(u.c.user_id == user_id, u.c.day == day)
+        try:
+            with self.engine.begin() as conn:
+                # The conditional UPDATE comes first: it is the test and the count at once, and
+                # as a write it holds SQLite's write lock until the end, so nobody can add the
+                # day's row between the SELECT and the INSERT below. (On Postgres two first
+                # questions of a day could still collide there: use ON CONFLICT, Postgres phase.)
+                counted = conn.execute(
+                    update(u).where(today, u.c.used < limit).values(used=u.c.used + 1)
+                )
+                if counted.rowcount:
+                    return True
+                if conn.execute(select(u.c.used).where(today)).first() is not None:
+                    return False  # the limit is reached
+                conn.execute(insert(u).values(user_id=user_id, day=day, used=1))
+        except IntegrityError as exc:  # the user does not exist
+            raise UnknownUser(user_id) from exc
+        return True
+
+    def refund_question(self, user_id: int, day: date) -> None:
+        u = tables.ask_usage
+        with self.engine.begin() as conn:
+            conn.execute(
+                update(u)
+                .where(u.c.user_id == user_id, u.c.day == day, u.c.used > 0)
+                .values(used=u.c.used - 1)
+            )
+
     def default_owner(self) -> User:
         with self.engine.connect() as conn:
             row = conn.execute(select(tables.users).order_by(tables.users.c.id).limit(1)).first()
@@ -460,7 +498,7 @@ class SqlLibraryStore(LibraryStore):
         return _user(row)
 
     def delete_user(self, user_id: int) -> None:
-        # The books and their child rows go with the account (ON DELETE CASCADE).
+        # Books, child rows, sessions and usage go with the account (ON DELETE CASCADE).
         with self.engine.begin() as conn:
             deleted = conn.execute(delete(tables.users).where(tables.users.c.id == user_id))
         if deleted.rowcount == 0:

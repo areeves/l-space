@@ -1,12 +1,14 @@
 """Schema migrations: a fresh database, a database from an earlier release, and drift."""
 
 import sqlite3
+from datetime import date
 from pathlib import Path
 
 import pytest
 from alembic import command
 from alembic.autogenerate import compare_metadata
 from alembic.runtime.migration import MigrationContext
+from alembic.util.exc import CommandError
 from sqlalchemy import create_engine, text
 
 from awkward import EXTRA
@@ -93,6 +95,43 @@ def test_head_creates_the_same_schema_as_the_metadata(engine):
 def test_the_baseline_is_the_first_revision():
     assert BASELINE == "0001"
     assert head_revision() >= BASELINE
+
+
+# --- Revision 0006: question counts ---------------------------------------------------------
+
+
+def upgrade_to(engine, revision):
+    with engine.begin() as conn:
+        command.upgrade(alembic_config(conn), revision)
+
+
+def test_upgrading_from_0004_adds_the_usage_table_and_keeps_the_accounts(engine):
+    upgrade_to(engine, "0004")
+    store = SqlLibraryStore(engine)
+    owner = store.default_owner()
+    store.for_user(owner.id).import_books(BOOKS)
+    migrate(engine)
+    assert current_revision(engine) == "0006"
+    assert store.default_owner() == owner
+    assert len(store.for_user(owner.id).all_books()) == len({b.source_id for b in BOOKS})
+    assert store.charge_question(owner.id, date(2026, 3, 1), 1)
+
+
+def test_0006_can_be_undone(engine):
+    migrate(engine)
+    with engine.begin() as conn:
+        command.downgrade(alembic_config(conn), "0004")
+    assert "ask_usage" not in [name for name, _ in schema(engine)]
+    migrate(engine)
+    assert current_revision(engine) == head_revision()
+
+
+def test_a_database_left_at_the_dropped_revision_0005_is_refused(engine):
+    upgrade_to(engine, "0004")
+    with engine.begin() as conn:
+        conn.exec_driver_sql("UPDATE alembic_version SET version_num = '0005'")
+    with pytest.raises(CommandError, match="0005"):
+        migrate(engine)
 
 
 # --- A database written before Alembic -----------------------------------------------------

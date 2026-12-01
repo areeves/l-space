@@ -11,7 +11,7 @@ Two interfaces, so that no book can be read without saying whose it is:
 from abc import ABC, abstractmethod
 from collections.abc import Iterable
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 
 from l_space.core.settings import Settings
 from l_space.library import queries
@@ -159,12 +159,26 @@ class LibraryStore(ABC):
         Returns how many. Housekeeping only: ``user_for_token`` already ignores them."""
 
     @abstractmethod
+    def questions_used(self, user_id: int, day: date) -> int:
+        """How many questions are counted against ``user_id`` on ``day`` (a UTC date)."""
+
+    @abstractmethod
+    def charge_question(self, user_id: int, day: date, limit: int) -> bool:
+        """Count one more question for ``user_id`` on ``day``, unless ``limit`` are counted
+        already. Returns whether it was counted. The test and the count are one step. Raises
+        ``UnknownUser``."""
+
+    @abstractmethod
+    def refund_question(self, user_id: int, day: date) -> None:
+        """Take one question off the count for ``day`` (which never goes below zero)."""
+
+    @abstractmethod
     def default_owner(self) -> User:
         """The first account: who the app acts as until login exists (phase 2)."""
 
     @abstractmethod
     def delete_user(self, user_id: int) -> None:
-        """Remove an account and, with it, all of that user's books."""
+        """Remove an account and, with it, all of that user's books, logins and usage."""
 
 
 class UserLibrary(ABC):
