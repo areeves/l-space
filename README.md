@@ -113,6 +113,13 @@ login, and the old tokens stay dead. The only enabled administrator cannot be di
 `POST /me/password` changes your own password (it needs the current one, counts wrong guesses
 against the login limits, and ends your other logins).
 
+`GET /me/export` downloads everything held about you as JSON: the account (never the password
+hash) and every book with the source row exactly as imported. `DELETE /me` with
+`{"password": "..."}` permanently deletes your account, books, logins and question counts, and
+forgets your cached drafts; it counts wrong passwords against the login limits and cannot be
+undone. The only enabled administrator cannot delete themselves, and nobody can while their own
+import is running (both 409).
+
 ### The API
 
 Every route acts on the caller's own library. Books are addressed by an opaque `public_id`,
@@ -121,6 +128,7 @@ never by a database id or an Audible ID:
 | Route | |
 | --- | --- |
 | `POST /auth/token`, `POST /auth/logout`, `GET /me`, `POST /me/password` | log in (form), log out, who am I, change my password |
+| `GET /me/export`, `DELETE /me` | download all my data; delete my account (needs my password) |
 | `POST /admin/users`, `POST /admin/users/{username}/disable`, `.../enable`, `GET /admin/metrics` | administrators only |
 | `GET /library/books` | the caller's books (`BookOut`: no database `id`, no `raw` row) |
 | `GET /library/books/{public_id}` | one book; another account's id and an unknown id give the same 404 |
