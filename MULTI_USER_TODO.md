@@ -1,7 +1,8 @@
 # Multi-user rework (experimental)
 
-**Status:** Phases 0.5 to 2 are merged (data layer on SQLAlchemy Core and Alembic, tenancy,
-authentication, upload import). Phase 3 (gate the model) is in progress: steps 1 to 6 are done. `main` is still `f9b3d35`.
+**Status:** Phases 0.5 to 3 are merged (data layer on SQLAlchemy Core and Alembic, tenancy,
+authentication, upload import, the model gate, cache, rate limits and metrics). Phase 4 is in
+progress: the account data item is done. `main` is still `f9b3d35`.
 
 **Branch policy:** `main` stays single-user and `multi-user` is cut from it (at `f9b3d35`,
 after PR #4). Nothing here is promised to merge. The rule: **whenever `main` moves, merge
@@ -726,10 +727,24 @@ per-request `LibraryStore.from_settings` is a thin wrapper over the shared engin
 migrations are out of the request path (`prepare_database` migrates at startup, or with
 `L_SPACE_AUTO_MIGRATE=false` refuses to serve when the schema is out of date). Remaining:
 
-- [ ] **Account data first:** `DELETE /me` (cascades to books, sessions and usage; tested that
-  no row of the user is left; also drop their cached drafts, which otherwise stay in memory
-  until evicted) and `GET /me/export` (the user's books as they imported them,
-  plus the account fields, never the password hash).
+- [x] **Account data first** (`mu/4-1-account-data`): `DELETE /me` and `GET /me/export`.
+  - **`GET /me/export`:** `{account, books}` as a download: the account without its id or
+    password hash, and every book as `BookOut` plus `raw`, the row as imported (the only place
+    `raw` is exposed, and only to its owner).
+  - **`DELETE /me`:** body `{"password"}`, 204. The password is required (a stolen token alone
+    cannot delete) and wrong guesses go through the login throttle. One conditional `DELETE`
+    removes the account and, by `ON DELETE CASCADE`, its books and their child rows, sessions
+    and `ask_usage`; the last enabled administrator is refused with `LastAdmin` (409), as
+    `set_disabled` does, so `LibraryStore.delete_user` now has that guard for every caller. A
+    running import by the same user is a 409 (it holds the import lock). Afterwards the user's
+    cached drafts and burst-bucket entry are dropped (`ModelCache.forget_user`,
+    `TokenBucket.forget`); the shared plans hold nothing of any library and stay. A question
+    already running for the deleted user can still put one draft in the cache after that; its
+    key is the deleted id, which is never reused, so nothing can read it and it ages out.
+  - Tests: every table checked for a row of the user; other accounts untouched; other logins
+    of the account dead; the username reusable with a new id; wrong or missing password; the
+    throttle; running import; last administrator at the API and store (a disabled one is not
+    the last); cache and bucket. Mutation-checked.
 - [ ] Pagination on `GET /library/books`: keyset on `(title, public_id)` with a maximum page
   size. The cursor must not carry the internal integer id, which is never exposed (D5); the
   per-user-unique `public_id` is the tiebreaker.

@@ -178,7 +178,8 @@ class LibraryStore(ABC):
 
     @abstractmethod
     def delete_user(self, user_id: int) -> None:
-        """Remove an account and, with it, all of that user's books, logins and usage."""
+        """Remove an account and, with it, all of that user's books, logins and usage.
+        Raises ``UnknownUser``, and ``LastAdmin`` if it is the only enabled administrator."""
 
 
 class UserLibrary(ABC):

@@ -42,6 +42,19 @@ class BookOut(BaseModel):
         return cls(**book.model_dump(include=set(cls.model_fields)))
 
 
+class ExportBook(BookOut):
+    """A book in the account export: everything ``BookOut`` has, plus ``raw``, the source row
+    exactly as it was imported. Only the owner ever gets this."""
+
+    raw: dict[str, str] = {}
+
+    @classmethod
+    def from_book(cls, book: Book) -> "ExportBook":
+        if book.public_id is None:
+            raise ValueError("Only books read from a library have a public id")
+        return cls(**book.model_dump(include=set(cls.model_fields)))
+
+
 class ImportOut(BaseModel):
     """What an import did to the caller's library."""
 

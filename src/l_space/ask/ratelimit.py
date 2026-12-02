@@ -82,6 +82,11 @@ class TokenBucket:
                 raise AskingTooFast(math.ceil(wait - _ROUNDING))
             self._full_at[user_id] = full_at + self.refill_seconds
 
+    def forget(self, user_id: int) -> None:
+        """Drop what is remembered of a user (their account is gone)."""
+        with self._lock:
+            self._full_at.pop(user_id, None)
+
     def give_back(self, user_id: int) -> None:
         """Return a token taken earlier. A bucket never holds more than ``capacity``."""
         with self._lock:

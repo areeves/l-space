@@ -17,7 +17,7 @@ process's memory (the app runs one worker) and a change to the code needs a rest
 import threading
 import unicodedata
 from collections import OrderedDict
-from collections.abc import Hashable
+from collections.abc import Callable, Hashable
 from typing import Generic, TypeVar
 
 from l_space.ask.plan import QueryPlan
@@ -60,6 +60,14 @@ class _Recent(Generic[T]):
             while len(self._entries) > self.max_entries:
                 self._entries.popitem(last=False)
 
+    def discard_where(self, matches: Callable[[Hashable], bool]) -> int:
+        """Remove every entry whose key satisfies ``matches``; returns how many."""
+        with self._lock:
+            doomed = [key for key in self._entries if matches(key)]
+            for key in doomed:
+                del self._entries[key]
+            return len(doomed)
+
 
 class ModelCache:
     """Plans and drafts, each holding up to ``max_entries``. The caller decides what has passed
@@ -86,3 +94,8 @@ class ModelCache:
 
     def keep_draft(self, user_id: int, writer_model: str, prompt: str, draft: str) -> None:
         self.drafts.put((user_id, writer_model, prompt), draft)
+
+    def forget_user(self, user_id: int) -> int:
+        """Drop every draft kept for ``user_id`` (they hold text about that user's books).
+        Plans are shared and hold nothing of any library. Returns how many drafts went."""
+        return self.drafts.discard_where(lambda key: key[0] == user_id)

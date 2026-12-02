@@ -499,10 +499,29 @@ class SqlLibraryStore(LibraryStore):
 
     def delete_user(self, user_id: int) -> None:
         # Books, child rows, sessions and usage go with the account (ON DELETE CASCADE).
+        u = tables.users
+        other_admin = u.alias("other")
         with self.engine.begin() as conn:
-            deleted = conn.execute(delete(tables.users).where(tables.users.c.id == user_id))
-        if deleted.rowcount == 0:
-            raise UnknownUser(user_id)
+            # One conditional DELETE, like ``set_disabled``: the last-administrator check and
+            # the removal cannot be separated by another request.
+            deleted = conn.execute(
+                delete(u).where(
+                    u.c.id == user_id,
+                    or_(
+                        u.c.is_admin == false(),
+                        u.c.disabled == true(),
+                        exists().where(
+                            other_admin.c.is_admin == true(),
+                            other_admin.c.disabled == false(),
+                            other_admin.c.id != user_id,
+                        ),
+                    ),
+                )
+            )
+            if deleted.rowcount == 0:
+                if conn.execute(select(u.c.id).where(u.c.id == user_id)).first() is None:
+                    raise UnknownUser(user_id)
+                raise LastAdmin(user_id)
 
     def _one(self, where: ColumnElement[bool]) -> User | None:
         with self.engine.connect() as conn:
