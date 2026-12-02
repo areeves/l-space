@@ -1,8 +1,7 @@
 # Multi-user rework (experimental)
 
 **Status:** Phases 0.5 to 2 are merged (data layer on SQLAlchemy Core and Alembic, tenancy,
-authentication, upload import). Phase 3 (gate the model) is in progress: steps 1 to 5 are done
-and step 6 (observability) is next. `main` is still `f9b3d35`.
+authentication, upload import). Phase 3 (gate the model) is in progress: steps 1 to 6 are done. `main` is still `f9b3d35`.
 
 **Branch policy:** `main` stays single-user and `multi-user` is cut from it (at `f9b3d35`,
 after PR #4). Nothing here is promised to merge. The rule: **whenever `main` moves, merge
@@ -621,12 +620,32 @@ application where they can be tested and measured. Steps (branches `mu/3-N-...`,
    - The CLI has no limits. Tests with injected clocks: refill, burst, rounding, rollover at UTC
      midnight, other time zones, survival across a restart, user isolation, racing takes and
      charges, every charging rule, and the upgrade from `0004`. Mutation-checked.
-6. [ ] `mu/3-6-observability`: `queue_wait` in `timings_ms`; one structured log line per
+6. [x] `mu/3-6-observability`: `queue_wait` in `timings_ms`; one structured log line per
    question (user id, queue depth at entry, wait, total, outcome, plan cached, draft cached);
    in-memory counters (asked, plan hits, draft hits, answered with no model call, each 429
    reason, 503, 504) and a ring of the last 1000 latencies; admin-only
    `GET /admin/metrics` with the counters and p50/p95 of wait and total. This is the data the
    deferred job API (D4) decision needs.
+   - **Log line:** `question {json}` at INFO on `l_space.ask.questions`, written by
+     `AskService.run` for every question, whatever its end: `user_id`, `outcome`,
+     `queue_depth`, `queue_wait_ms`, `total_ms`, `model_called`, `plan_cached`,
+     `draft_cached`. Depth and wait are null for a question that never came to the gate.
+     Nothing from the question or the library is in it.
+   - **`queue_wait`:** in `timings_ms` of an answer that came through the gate (none from the
+     CLI or a question needing no model call); the other entries still exclude it.
+     `LlmGate.slot()` now yields the depth found on arrival, and the exceptions carry it.
+   - **Counters (`ask/metrics.py`):** `asked` counts every question and the outcomes
+     (`answered`, `empty_library`, `too_fast`, `quota_used`, `queue_full`, `waited_too_long`,
+     `already_asking`, `model_unavailable`, `model_timeout`, `account_deleted`, `error`) add up
+     to it. Wait percentiles cover questions that stood in the queue (so including those that
+     waited too long, but not ones refused on arrival); total percentiles cover answered
+     questions that used the model, so cached answers do not make the system look fast. Two
+     rings of 1000, nearest-rank p50/p95. Per process, reset on restart.
+   - Tests: each outcome logged and counted; which samples enter which ring; percentiles and
+     ring size; the line holding no question or title; the real gate's depths; concurrent
+     records; the admin-only route. Mutation-checked.
+   - Not covered: the "Logs contain no question text" security item stays open, because
+     exception text from the database layer is not checked here.
 
 Decisions (Phase 3), proposed; change any before the step that needs it:
 
@@ -643,8 +662,9 @@ Decisions (Phase 3), proposed; change any before the step that needs it:
 - **Sync routes stay.** The plan listed an async rewrite with `httpx2.AsyncClient`. With a
   bounded gate at most slots plus queue depth threads can be blocked on the model (4 by
   default) out of the threadpool's 40, so other routes are never starved. The async rewrite
-  would touch the whole pipeline and the store for no measurable gain; revisit only if step 6
-  shows threadpool pressure.
+  would touch the whole pipeline and the store for no measurable gain; revisit if the step 6 queue
+  waits and timeouts show the model, not the threadpool, is the limit and a job API is wanted
+  (D4).
 - **Read timeout 120 s** (down from 300 s), connect timeout 5 s, with the warm-up call making
   a cold model load the exception rather than the rule.
 - **Cache model output, not answers** (step 4), in memory, per process (1000 plans and 1000
@@ -780,7 +800,7 @@ surprise; they are listed so they are not rediscovered.
   refuses a declared size over the limit before reading, but the byte counter gives the same
   response, so no test can tell them apart. The early refusal only saves reading the body.
 - **D-5. In-memory state is per process.** The login throttle, the import lock, and (Phase 3)
-  the gate, the model-output cache and the rate-limit buckets live in one process's memory. With two workers each would enforce its own limits, so since Phase 3
+  the gate, the model-output cache, the rate-limit buckets and the metrics live in one process's memory. With two workers each would enforce its own limits, so since Phase 3
   step 3 the app refuses to start with more than one worker (but see D-8); a shared store (a
   table or advisory locks) lifts that in the Postgres phase.
 - **D-6. Empty libraries and the CLI.** `UserLibrary.import_books([])` still empties a

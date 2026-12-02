@@ -3,6 +3,7 @@
 import json
 import time
 from collections.abc import Callable
+from dataclasses import dataclass
 from typing import Any
 
 import httpx2
@@ -50,6 +51,15 @@ class Answer(BaseModel):
     timings_ms: dict[str, float] = Field(default_factory=dict)
 
 
+@dataclass
+class Reuse:
+    """Which model output came from the cache. Filled in as the pipeline goes, so it is known
+    even for a question that then ends in an exception."""
+
+    plan: bool = False
+    draft: bool = False
+
+
 def _evidence(question: str, result: Result) -> str:
     data = {"total_matching": result.total, "shown": len(result.rows), "rows": result.rows}
     return f"{question}\n{json.dumps(data, ensure_ascii=False)}"
@@ -72,19 +82,22 @@ def answer_question(
     *,
     cache: ModelCache | None = None,
     before_model_call: Callable[[], None] = _no_wait,
+    reuse: Reuse | None = None,
 ) -> Answer:
     """``provider`` writes the answer; ``router`` (default: the same model) writes the plan.
 
     With a ``cache``, a model call whose output is already known is skipped (see ``cache.py``);
     the library is read every time. ``before_model_call`` runs ahead of each call that is not
-    skipped, and may block or raise; the time it takes is not part of ``timings_ms``.
+    skipped, and may block or raise; the time it takes is not counted in ``timings_ms``. ``reuse``
+    is filled in with what the cache supplied.
     """
     router = router or provider
+    reuse = reuse or Reuse()
     timings: dict[str, float] = {}
 
     started = time.perf_counter()
     plan = cache.plan(router.model, question) if cache else None
-    plan_cached, router_error = plan is not None, None
+    reuse.plan, router_error = plan is not None, None
     if plan is None:
         before_model_call()
         started = time.perf_counter()
@@ -101,7 +114,8 @@ def answer_question(
             total=result.total if result else 0,
             rows=result.rows if result else [],
             router_error=router_error,
-            plan_cached=plan_cached,
+            plan_cached=reuse.plan,
+            draft_cached=reuse.draft,
             timings_ms={k: round(v, 1) for k, v in timings.items()},
             **extra,
         )
@@ -117,7 +131,7 @@ def answer_question(
     prompt = _writer_prompt(question, result)
     started = time.perf_counter()
     draft = cache.draft(library.user_id, provider.model, prompt) if cache else None
-    draft_cached = draft is not None
+    reuse.draft = draft is not None
     if draft is None:
         before_model_call()
         started = time.perf_counter()
@@ -136,9 +150,8 @@ def answer_question(
     flagged = ungrounded_terms(draft, _evidence(question, result), len(result.rows))
     if flagged:
         return done(
-            render(result), result, grounded=False, used_fallback=True, ungrounded_terms=flagged,
-            draft_cached=draft_cached,
+            render(result), result, grounded=False, used_fallback=True, ungrounded_terms=flagged
         )
-    if cache and not draft_cached:
+    if cache and not reuse.draft:
         cache.keep_draft(library.user_id, provider.model, prompt, draft)
-    return done(draft, result, grounded=True, draft_cached=draft_cached)
+    return done(draft, result, grounded=True)

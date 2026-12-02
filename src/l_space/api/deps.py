@@ -7,6 +7,7 @@ from l_space.api.limits import UserLocks
 from l_space.api.throttle import LoginThrottle
 from l_space.ask.cache import ModelCache
 from l_space.ask.gate import LlmGate
+from l_space.ask.metrics import AskMetrics
 from l_space.ask.ratelimit import DailyQuota, TokenBucket
 from l_space.core.settings import Settings, get_settings
 from l_space.library.store import LibraryStore, SessionPolicy, User, UserLibrary
@@ -51,6 +52,11 @@ def get_daily_quota(
     store: LibraryStore = Depends(get_store), settings: Settings = Depends(get_settings)
 ) -> DailyQuota:
     return DailyQuota(store, settings.ask_daily_quota)
+
+
+def get_ask_metrics(request: Request) -> AskMetrics:
+    """The app's counts of how questions went (built in ``create_app``)."""
+    return request.app.state.ask_metrics
 
 
 def not_authenticated() -> HTTPException:

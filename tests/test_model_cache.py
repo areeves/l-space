@@ -418,7 +418,8 @@ def test_the_wait_for_a_slot_is_not_part_of_the_timings(mine, stage):
     gate = SlowToEnter()
     answer = ask(mine, cache, model(), gate=gate)
     assert gate.events == ["taken", "released"]
-    assert max(answer.timings_ms.values()) < 100
+    assert max(answer.timings_ms["route"], answer.timings_ms["write"]) < 100
+    assert answer.timings_ms["queue_wait"] >= 200
 
 
 @pytest.mark.parametrize("stage", ["route", "write"])

@@ -7,6 +7,7 @@ from pydantic import BaseModel, Field
 from l_space.api.deps import (  # noqa: F401  (current_user, get_library, get_store re-exported)
     current_user,
     get_ask_bucket,
+    get_ask_metrics,
     get_daily_quota,
     get_import_locks,
     get_library,
@@ -20,6 +21,7 @@ from l_space.api.schemas import BookOut, ImportOut
 from l_space.ask.answer import Answer
 from l_space.ask.cache import ModelCache
 from l_space.ask.gate import GateRefused, LlmGate
+from l_space.ask.metrics import AskMetrics
 from l_space.ask.ratelimit import DailyQuota, RateLimited, TokenBucket
 from l_space.ask.service import AskService, EmptyLibrary, ModelTimedOut, ModelUnavailable
 from l_space.core.settings import Settings, get_settings
@@ -112,8 +114,9 @@ def get_ask_service(
     cache: ModelCache = Depends(get_model_cache),
     bucket: TokenBucket = Depends(get_ask_bucket),
     quota: DailyQuota = Depends(get_daily_quota),
+    metrics: AskMetrics = Depends(get_ask_metrics),
 ) -> AskService:
-    return AskService(provider, router_provider, gate, cache, bucket, quota)
+    return AskService(provider, router_provider, gate, cache, bucket, quota, metrics)
 
 
 @router.post("/ask", response_model=Answer)
