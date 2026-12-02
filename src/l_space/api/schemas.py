@@ -42,6 +42,14 @@ class BookOut(BaseModel):
         return cls(**book.model_dump(include=set(cls.model_fields)))
 
 
+class BookPage(BaseModel):
+    """One page of the library, by title. ``next_cursor`` is None on the last page; otherwise
+    pass it as ``cursor`` to get the page after this one."""
+
+    books: list[BookOut]
+    next_cursor: str | None = None
+
+
 class ExportBook(BookOut):
     """A book in the account export: everything ``BookOut`` has, plus ``raw``, the source row
     exactly as it was imported. Only the owner ever gets this."""

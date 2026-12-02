@@ -96,7 +96,7 @@ def test_an_admin_creates_an_account_that_can_log_in(admin, app, store):
 
 def test_the_new_accounts_library_starts_empty_and_is_its_own(admin, app):
     new_account(admin)
-    assert client_for(app, "dave").get("/library/books").json() == []
+    assert client_for(app, "dave").get("/library/books").json()["books"] == []
 
 
 def test_an_account_can_be_made_an_administrator(admin, app):
@@ -191,7 +191,7 @@ def test_the_books_of_a_disabled_account_are_kept(admin, app, store):
     store.for_user(store.find_user("carol").id).import_books([Book(source_id="A", title="T")])
     admin.post("/admin/users/carol/disable")
     admin.post("/admin/users/carol/enable")
-    assert len(client_for(app, "carol").get("/library/books").json()) == 1
+    assert len(client_for(app, "carol").get("/library/books").json()["books"]) == 1
 
 
 # --- the last administrator -----------------------------------------------------------------

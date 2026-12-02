@@ -130,7 +130,7 @@ never by a database id or an Audible ID:
 | `POST /auth/token`, `POST /auth/logout`, `GET /me`, `POST /me/password` | log in (form), log out, who am I, change my password |
 | `GET /me/export`, `DELETE /me` | download all my data; delete my account (needs my password) |
 | `POST /admin/users`, `POST /admin/users/{username}/disable`, `.../enable`, `GET /admin/metrics` | administrators only |
-| `GET /library/books` | the caller's books (`BookOut`: no database `id`, no `raw` row) |
+| `GET /library/books?limit=&cursor=` | one page of the caller's books by title: `{books, next_cursor}` (`BookOut`: no database `id`, no `raw` row; `GET /me/export` has the raw rows) |
 | `GET /library/books/{public_id}` | one book; another account's id and an unknown id give the same 404 |
 | `POST /library/import` | upload an ALE CSV (multipart field `file`); upsert import; returns added / updated / unchanged / removed / total |
 | `GET /library/narrators`, `GET /library/series-gaps` | aggregates over the caller's books |
@@ -141,6 +141,13 @@ The import route takes an uploaded file and never a path on the server. A body o
 (`L_SPACE_MAX_UPLOAD_ROWS`) or one that is not a usable export is a 400 that leaves your library
 as it was (the message never echoes a path or file contents), and a second import by the same
 user while one runs is a 409. In Swagger UI the import route shows a file picker.
+
+**Paging.** `GET /library/books` returns `{"books": [...], "next_cursor": "..."}`: 50 books by
+default (`L_SPACE_BOOKS_PAGE_DEFAULT`), at most 200 per request (`L_SPACE_BOOKS_PAGE_MAX`; asking
+for more is a 422). Pass `next_cursor` back as `cursor` for the next page; it is null on the last.
+Books are ordered by title (code-point order), then by their public id, and the cursor is that
+position, so pages neither skip nor repeat books unless you re-import in between, and a page
+costs the same however far in it is. A cursor is opaque: one the API did not issue is a 400.
 
 ## Asking questions
 

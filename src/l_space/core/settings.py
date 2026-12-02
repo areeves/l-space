@@ -44,6 +44,9 @@ class Settings(BaseSettings):
     # Limits on an uploaded library file (POST /library/import). The CLI has none.
     max_upload_bytes: int = 20 * 1024 * 1024
     max_upload_rows: int = 20_000
+    # GET /library/books: books per page when ``limit`` is not given, and the most it may ask for.
+    books_page_default: int = 50
+    books_page_max: int = 200
     # /docs, /redoc and /openapi.json. Turn off outside development: they describe every route.
     docs_enabled: bool = True
     # Swagger UI keeps the pasted token across page reloads. Convenient in development, but it

@@ -47,7 +47,10 @@ def test_the_readers_are_found():
 
 # Readers that take arguments are given bob's identifiers, asked for from alice's library.
 def reader_arguments(name, bob):
-    return {"get_book": (bob.all_books()[0].public_id,)}.get(name, ())
+    return {
+        "get_book": (bob.all_books()[0].public_id,),
+        "books_page": (None, 50),  # from the start: bob's books would be here if they leaked
+    }.get(name, ())
 
 
 @pytest.mark.parametrize("name", READERS)
