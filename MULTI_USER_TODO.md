@@ -766,11 +766,34 @@ migrations are out of the request path (`prepare_database` migrates at startup, 
   - Tests: cursor round trip and refusals; pages equal the whole library in order for many page
     sizes; SQL agrees with the reference; code-point order; equal titles; positions past the
     ends or at a removed book; only the caller's books; the cap; the API walk. Mutation-checked.
-- [ ] Settings: database URL, CORS origins, allowed hosts, signup mode, quotas. Secrets only
-  from the environment. Update `.env.example`. No `secret_key` until something needs one
-  (cookie sessions); bearer tokens are random and stored hashed.
-- [ ] CORS allowlist, security headers, trusted-proxy handling, request-id middleware,
-  structured logs. Do not log question text or library contents.
+- [x] Settings (`mu/4-3-settings`): database URL, CORS origins, allowed hosts, signup mode,
+  quotas. Secrets only from the environment. Update `.env.example`. No `secret_key` until
+  something needs one (cookie sessions); bearer tokens are random and stored hashed.
+  - **Already there from earlier phases:** `database_url` (and `db_path`, pool timeout,
+    auto-migrate), the ask limits and quota, gate, cache, upload and page limits, session and
+    login limits, `trust_x_forwarded_for`.
+  - **New:** `L_SPACE_CORS_ORIGINS` and `L_SPACE_ALLOWED_HOSTS`, comma separated, empty by
+    default (no cross-origin access; any host). They are wired in `create_app`: `CORSMiddleware`
+    only when origins are listed (methods GET/POST/DELETE, headers Authorization and
+    Content-Type, exposing `Retry-After` and `Content-Disposition`, no credentials, preflight
+    cached 10 min) and `TrustedHostMiddleware` outermost, so a wrong `Host` is a 400 before
+    authentication or the body limit. Origins must be `scheme://host[:port]` (no path, trailing
+    slash or wildcard); hosts a name or `*.suffix` (no scheme, port or IPv6 literal); anything
+    else stops startup with a message saying what to write.
+  - `database_url` is now a `SecretStr`, so printing the settings does not show its password.
+  - Numeric settings that make no sense (zero or negative timeouts, session lifetimes, upload
+    and page sizes) are rejected at startup.
+  - **No signup-mode setting:** the plan decided on admin-created accounts only (Phase 1), so a
+    setting would have one value. Add it with the first other mode (invite codes).
+  - **`.env.example`** lists every setting with its default, grouped by topic; tests check it
+    names exactly the fields of `Settings`, that loading it changes nothing, and that the
+    commented examples are valid.
+  - Tests: parsing and refusal of each list, the secret, the numeric bounds, the example file,
+    host matching (ports, wildcard, lookalikes, refused before auth), CORS (preflight, other
+    origins, methods, headers, exposed headers, no credentials, a real 429, with hosts).
+    Mutation-checked.
+- [ ] Security headers, trusted-proxy handling, request-id middleware, structured logs. Do not
+  log question text or library contents. (The CORS allowlist was done with the settings.)
 
 ### Phase 5: Packaging and deployment
 

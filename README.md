@@ -99,6 +99,17 @@ the limit sees real client addresses; otherwise leave it off. Set `L_SPACE_DOCS_
 turn off `/docs`, `/redoc` and `/openapi.json` outside development, and
 `L_SPACE_SWAGGER_PERSIST_AUTHORIZATION=true` to have Swagger UI remember your token.
 
+**Who may reach the API.** By default any host name and no other website may call it. For a
+deployment, set `L_SPACE_ALLOWED_HOSTS` (comma separated, `*.example.com` allowed): a request
+with any other `Host` header is a 400 before anything else looks at it. To let a web page served
+from another origin call the API, list it in `L_SPACE_CORS_ORIGINS` (`https://app.example`,
+`http://localhost:5173`; no path, trailing slash or `*`). Only `GET`, `POST` and `DELETE` with the
+`Authorization` and `Content-Type` headers are allowed, scripts can read `Retry-After` and
+`Content-Disposition`, and credentials are never allowed because logins use a header token, not
+a cookie. Bad values stop the server from starting. A database URL with a password
+(`L_SPACE_DATABASE_URL`) is never shown when settings are printed. `.env.example` lists every
+setting with its default, and a test keeps it in step with the code.
+
 Administrators (the migrated owner is one) manage accounts over the API; there is no open signup:
 
 ```bash
