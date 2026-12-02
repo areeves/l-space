@@ -601,6 +601,25 @@ class SqlUserLibrary(UserLibrary):
         # Parsed after the connection is released: CPU work never holds the pool's only slot.
         return [_to_book(id_, data, public_id) for id_, public_id, data in rows]
 
+    def books_page(self, after: tuple[str, str] | None, limit: int) -> list[Book]:
+        """Keyset: the rows after ``after`` in ``(title, public_id)`` order, found by comparing
+        those two columns, so the cost of a page does not grow with how far in it is."""
+        dialect = self.engine.dialect.name
+        title = code_point_order(tables.books.c.title, dialect)
+        public_id = code_point_order(tables.books.c.public_id, dialect)
+        query = (
+            select(tables.books.c.id, tables.books.c.public_id, tables.books.c.data)
+            .where(self._mine)
+            .order_by(title, public_id)
+            .limit(limit)
+        )
+        if after is not None:
+            last_title, last_id = after
+            query = query.where(or_(title > last_title, and_(title == last_title, public_id > last_id)))
+        with self.engine.connect() as conn:
+            rows = conn.execute(query).all()
+        return [_to_book(id_, data, public_id) for id_, public_id, data in rows]
+
     def get_book(self, public_id: str) -> Book | None:
         books = self._select_books(tables.books.c.public_id == public_id)
         return books[0] if books else None

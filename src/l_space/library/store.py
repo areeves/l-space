@@ -204,6 +204,15 @@ class UserLibrary(ABC):
     def all_books(self) -> list[Book]:
         """Return every book, ordered by title."""
 
+    def books_page(self, after: tuple[str, str] | None, limit: int) -> list[Book]:
+        """Up to ``limit`` books following the position ``after`` (a ``(title, public_id)``
+        pair, or None for the start), in ``(title, public_id)`` order, which is a total order
+        because ``public_id`` is unique per user. Titles compare by code point."""
+        books = sorted(self.all_books(), key=lambda b: (b.title, b.public_id or ""))
+        if after is not None:
+            books = [b for b in books if (b.title, b.public_id or "") > after]
+        return books[:limit]
+
     # Concrete methods below are the reference behaviour, built on all_books(). Subclasses may
     # override them with something faster, but must return the same books in the same order.
 

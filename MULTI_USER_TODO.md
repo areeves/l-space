@@ -745,9 +745,27 @@ migrations are out of the request path (`prepare_database` migrates at startup, 
     of the account dead; the username reusable with a new id; wrong or missing password; the
     throttle; running import; last administrator at the API and store (a disabled one is not
     the last); cache and bucket. Mutation-checked.
-- [ ] Pagination on `GET /library/books`: keyset on `(title, public_id)` with a maximum page
-  size. The cursor must not carry the internal integer id, which is never exposed (D5); the
-  per-user-unique `public_id` is the tiebreaker.
+- [x] Pagination on `GET /library/books` (`mu/4-2-books-pagination`): keyset on
+  `(title, public_id)` with a maximum page size. The cursor must not carry the internal integer
+  id, which is never exposed (D5); the per-user-unique `public_id` is the tiebreaker.
+  - **Response:** `{books, next_cursor}` instead of a bare list (a breaking change on this
+    branch; `main` has no such route). `limit` defaults to `L_SPACE_BOOKS_PAGE_DEFAULT` (50) and
+    may be at most `L_SPACE_BOOKS_PAGE_MAX` (200); more is a 422, as is a limit below 1. One
+    extra row is fetched to know whether a next page exists, so a page that is exactly full and
+    last has `next_cursor` null.
+  - **Cursor** (`api/paging.py`): URL-safe base64 of `[title, public_id]`, so it holds only what
+    the caller was already shown; unsigned, because a made-up one can only choose a place in the
+    caller's own list. Not valid, wrong shape or over 4096 characters: 400.
+  - **Query:** `UserLibrary.books_page(after, limit)`; the base class has a reference
+    implementation over `all_books()`, `SqlUserLibrary` overrides it with
+    `WHERE title > ? OR (title = ? AND public_id > ?) ORDER BY title, public_id LIMIT n`, both
+    columns in code-point order (`COLLATE "C"` on Postgres). The listing order gains the
+    `public_id` tiebreaker. No new index: `idx_books_user_title` covers `(user_id, title)` and a
+    user has at most `L_SPACE_MAX_UPLOAD_ROWS` books; add `(user_id, title, public_id)` if
+    measurements ask for it (D6's stance).
+  - Tests: cursor round trip and refusals; pages equal the whole library in order for many page
+    sizes; SQL agrees with the reference; code-point order; equal titles; positions past the
+    ends or at a removed book; only the caller's books; the cap; the API walk. Mutation-checked.
 - [ ] Settings: database URL, CORS origins, allowed hosts, signup mode, quotas. Secrets only
   from the environment. Update `.env.example`. No `secret_key` until something needs one
   (cookie sessions); bearer tokens are random and stored hashed.

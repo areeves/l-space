@@ -1,7 +1,7 @@
 import io
 from dataclasses import asdict
 
-from fastapi import APIRouter, Depends, HTTPException, Request, UploadFile
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, UploadFile
 from pydantic import BaseModel, Field
 
 from l_space.api.deps import (  # noqa: F401  (current_user, get_library, get_store re-exported)
@@ -17,7 +17,8 @@ from l_space.api.deps import (  # noqa: F401  (current_user, get_library, get_st
     not_authenticated,
 )
 from l_space.api.limits import UserLocks
-from l_space.api.schemas import BookOut, ImportOut
+from l_space.api.paging import BadCursor, decode_cursor, encode_cursor
+from l_space.api.schemas import BookOut, BookPage, ImportOut
 from l_space.ask.answer import Answer
 from l_space.ask.cache import ModelCache
 from l_space.ask.gate import GateRefused, LlmGate
@@ -83,9 +84,33 @@ def import_library(
     return ImportOut(**asdict(result), total=result.total)
 
 
-@router.get("/library/books", response_model=list[BookOut])
-def list_books(library: UserLibrary = Depends(get_library)) -> list[BookOut]:
-    return [BookOut.from_book(b) for b in library.all_books()]
+@router.get("/library/books", response_model=BookPage)
+def list_books(
+    cursor: str | None = None,
+    limit: int | None = Query(None, ge=1),
+    library: UserLibrary = Depends(get_library),
+    settings: Settings = Depends(get_settings),
+) -> BookPage:
+    """The caller's books by title, a page at a time: ``limit`` of them (default and maximum
+    are settings), after ``cursor`` if given (the ``next_cursor`` of the previous page). The
+    pages follow each other without gaps or repeats unless the library is imported in between."""
+    if limit is None:
+        limit = min(settings.books_page_default, settings.books_page_max)
+    if limit > settings.books_page_max:
+        raise HTTPException(
+            status_code=422, detail=f"limit may be at most {settings.books_page_max}"
+        )
+    try:
+        after = decode_cursor(cursor) if cursor is not None else None
+    except BadCursor as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    found = library.books_page(after, limit + 1)  # one more, to know whether there is a next page
+    page = found[:limit]
+    more = len(found) > limit
+    return BookPage(
+        books=[BookOut.from_book(b) for b in page],
+        next_cursor=encode_cursor(page[-1].title, page[-1].public_id) if more else None,
+    )
 
 
 @router.get("/library/books/{public_id}", response_model=BookOut)

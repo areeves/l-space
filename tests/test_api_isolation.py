@@ -63,8 +63,8 @@ def test_every_route_but_health_reaches_books_only_through_get_library():
 
 def test_the_caller_decides_which_books_are_listed(api):
     _, clients, *_ = api
-    mine = clients["alice"].get("/library/books").json()
-    theirs = clients["bob"].get("/library/books").json()
+    mine = clients["alice"].get("/library/books").json()["books"]
+    theirs = clients["bob"].get("/library/books").json()["books"]
     assert [b["title"] for b in mine] == [
         "Alice's Shared 0", "Alice's Shared 1", "Alice's Shared 2", "Only Alice",
     ]
@@ -73,7 +73,7 @@ def test_the_caller_decides_which_books_are_listed(api):
 
 def test_listed_books_have_a_public_id_and_nothing_internal(api):
     _, clients, *_ = api
-    for book in clients["alice"].get("/library/books").json():
+    for book in clients["alice"].get("/library/books").json()["books"]:
         assert set(book) == set(BookOut.model_fields)
         assert "id" not in book and "raw" not in book
         assert book["public_id"] and book["source_id"]
@@ -88,14 +88,14 @@ def test_book_out_is_an_explicit_contract():
 
 def test_a_book_can_be_fetched_by_its_public_id(api):
     _, clients, *_ = api
-    listed = clients["alice"].get("/library/books").json()[0]
+    listed = clients["alice"].get("/library/books").json()["books"][0]
     resp = clients["alice"].get(f"/library/books/{listed['public_id']}")
     assert resp.status_code == 200 and resp.json() == listed
 
 
 def test_another_users_public_id_is_a_404_identical_to_an_unknown_one(api):
     _, clients, *_ = api
-    theirs = clients["bob"].get("/library/books").json()[0]["public_id"]
+    theirs = clients["bob"].get("/library/books").json()["books"][0]["public_id"]
     other = clients["alice"].get(f"/library/books/{theirs}")
     unknown = clients["alice"].get("/library/books/no-such-id")
     assert other.status_code == unknown.status_code == 404
@@ -157,6 +157,6 @@ def test_one_users_token_never_opens_another_users_library(two_users):
     as_alice = client_as(store, store.find_user("alice"))
     as_bob = client_as(store, store.find_user("bob"))
     assert as_alice.headers["Authorization"] != as_bob.headers["Authorization"]
-    assert {b["title"] for b in as_alice.get("/library/books").json()}.isdisjoint(
-        {b["title"] for b in as_bob.get("/library/books").json()}
+    assert {b["title"] for b in as_alice.get("/library/books").json()["books"]}.isdisjoint(
+        {b["title"] for b in as_bob.get("/library/books").json()["books"]}
     )

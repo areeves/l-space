@@ -146,14 +146,14 @@ def test_other_accounts_are_untouched(env):
     before = {name: env.rows(name) for name in ("boss", "bob")}
     env.delete("alice")
     assert {name: env.rows(name) for name in ("boss", "bob")} == before
-    assert [b["title"] for b in env.clients["bob"].get("/library/books").json()] == ["Gamma"]
+    assert [b["title"] for b in env.clients["bob"].get("/library/books").json()["books"]] == ["Gamma"]
     assert env.clients["bob"].post("/ask", json={"question": QUESTION}).status_code == 200
 
 
 def test_a_deleted_username_can_be_used_again_by_a_new_account(env):
     env.delete("alice")
     env.add("alice", books=[book("N1", "Fresh")])
-    assert [b["title"] for b in env.clients["alice"].get("/library/books").json()] == ["Fresh"]
+    assert [b["title"] for b in env.clients["alice"].get("/library/books").json()["books"]] == ["Fresh"]
     assert env.ids["alice"] not in (1, 2, 3)  # a new id: nothing of the old account is reached
 
 

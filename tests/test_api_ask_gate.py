@@ -154,7 +154,7 @@ def test_everything_else_still_answers_while_questions_are_held_in_the_gate(api)
         assert login.status_code == 200
         for name in USERS:  # reads, including by the two who are waiting for answers
             assert clients[name].get("/me").status_code == 200
-            assert len(clients[name].get("/library/books").json()) == 1
+            assert len(clients[name].get("/library/books").json()["books"]) == 1
         upload = clients["carol"].post(  # and a write
             "/library/import", files={"file": ("l.csv", "ASIN,Title\nX1,New book\n")}
         )
