@@ -33,10 +33,14 @@ def create_db_engine(
     pool_timeout: float = DEFAULT_POOL_TIMEOUT,
     busy_timeout_ms: int = BUSY_TIMEOUT_MS,
 ) -> Engine:
-    """Create the engine for ``url``. Other databases get SQLAlchemy's defaults for now."""
+    """Create the engine for ``url``. Other databases get SQLAlchemy's defaults for now.
+
+    Every engine hides statement parameters from the errors it raises: they hold library content
+    (titles, the JSON of a book), which must not reach the logs in a traceback.
+    """
     url = make_url(url)
     if url.get_backend_name() != "sqlite":
-        return create_engine(url)
+        return create_engine(url, hide_parameters=True)
     return _create_sqlite_engine(url, pool_timeout, busy_timeout_ms)
 
 
@@ -50,7 +54,9 @@ def _create_sqlite_engine(url: URL, pool_timeout: float, busy_timeout_ms: int) -
     connect_args = {"check_same_thread": False}
     if _is_memory(url):
         # One shared connection, so every checkout sees the same in-memory database (tests).
-        engine = create_engine(url, poolclass=StaticPool, connect_args=connect_args)
+        engine = create_engine(
+            url, poolclass=StaticPool, connect_args=connect_args, hide_parameters=True
+        )
     else:
         Path(url.database).parent.mkdir(parents=True, exist_ok=True)
         engine = create_engine(
@@ -60,6 +66,7 @@ def _create_sqlite_engine(url: URL, pool_timeout: float, busy_timeout_ms: int) -
             max_overflow=0,
             pool_timeout=pool_timeout,
             connect_args=connect_args,
+            hide_parameters=True,
         )
 
     @event.listens_for(engine, "connect")

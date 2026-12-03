@@ -95,7 +95,10 @@ username and 20 per client address in 15 minutes, after which `/auth/token` answ
 `Retry-After` (even for the right password). The counts live in the process's memory
 (`L_SPACE_LOGIN_MAX_FAILURES_PER_USER`, `..._PER_ADDRESS`, `L_SPACE_LOGIN_WINDOW_SECONDS`).
 Behind a reverse proxy that sets `X-Forwarded-For`, set `L_SPACE_TRUST_X_FORWARDED_FOR=true` so
-the limit sees real client addresses; otherwise leave it off. Set `L_SPACE_DOCS_ENABLED=false` to
+the limit sees real client addresses (with more than one proxy in front, say how many in
+`L_SPACE_TRUSTED_PROXY_HOPS`; the address is taken that many entries from the end, and a value
+that is not an IP address, or a header shorter than the chain, is not believed); otherwise
+leave it off. Set `L_SPACE_DOCS_ENABLED=false` to
 turn off `/docs`, `/redoc` and `/openapi.json` outside development, and
 `L_SPACE_SWAGGER_PERSIST_AUTHORIZATION=true` to have Swagger UI remember your token.
 
@@ -109,6 +112,19 @@ from another origin call the API, list it in `L_SPACE_CORS_ORIGINS` (`https://ap
 a cookie. Bad values stop the server from starting. A database URL with a password
 (`L_SPACE_DATABASE_URL`) is never shown when settings are printed. `.env.example` lists every
 setting with its default, and a test keeps it in step with the code.
+
+**Headers, ids and logs.** Every response, including errors and refused hosts, carries
+`X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`,
+`Cache-Control: no-store` (a route may set its own) and a Content-Security-Policy that allows
+nothing (not on `/docs` and `/redoc`, which need a CDN and inline script). Set
+`L_SPACE_HSTS_SECONDS` to add `Strict-Transport-Security`, once the site is served over HTTPS.
+Every response also has an `X-Request-ID`: yours if you send a short plain one (letters, digits,
+`.`, `_`, `-`, up to 64), otherwise a new one; log lines written while handling the request
+carry it. `L_SPACE_LOG_FORMAT=json` writes one JSON object per line (time, level, logger,
+request id, message, and for the per-question line its fields), for log collectors, uvicorn's own
+lines included. The logs hold no question text, titles or other library content: the access log
+has no query strings (a page cursor is a title), and database errors do not show statement
+parameters.
 
 Administrators (the migrated owner is one) manage accounts over the API; there is no open signup:
 

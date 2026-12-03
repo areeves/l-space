@@ -2,7 +2,7 @@
 
 import re
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Literal
 
 from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
@@ -57,6 +57,13 @@ class Settings(BaseSettings):
     # Take the client address from the last entry of X-Forwarded-For. Only turn this on behind a
     # reverse proxy that sets it: otherwise anyone can write any address there.
     trust_x_forwarded_for: bool = False
+    # How many reverse proxies sit in front, when the above is on: the client address is the
+    # entry that many places from the end of X-Forwarded-For (each proxy appends the address it
+    # received the request from). One for a single load balancer; two for a CDN in front of it.
+    trusted_proxy_hops: int = Field(1, ge=1, le=10)
+    # Send Strict-Transport-Security with this max-age (seconds). 0: do not send it. Only turn it
+    # on when the site is served over HTTPS (at the proxy), because browsers then refuse plain HTTP.
+    hsts_seconds: int = Field(0, ge=0)
     # Browser origins that may call the API from another site, as scheme://host[:port], comma
     # separated (no path, no trailing slash, no "*"). Empty: no cross-origin access at all, which
     # is right for the CLI, Swagger UI (same origin) and a UI served by this app. Logins use a
@@ -110,6 +117,17 @@ class Settings(BaseSettings):
     ask_refill_seconds: float = Field(12.0, gt=0, le=86400)
     ask_daily_quota: int = Field(200, ge=0)
     log_level: str = "INFO"
+    # "json": one JSON object per line (time, level, logger, request_id, message, ...), for log
+    # collectors. "text": the readable form.
+    log_format: Literal["text", "json"] = "text"
+
+    @field_validator("log_level")
+    @classmethod
+    def _known_level(cls, level: str) -> str:
+        level = level.upper()
+        if level not in ("DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"):
+            raise ValueError("log_level must be DEBUG, INFO, WARNING, ERROR or CRITICAL")
+        return level
 
     @field_validator("cors_origins", "allowed_hosts", mode="before")
     @classmethod

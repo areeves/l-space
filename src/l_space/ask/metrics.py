@@ -56,8 +56,10 @@ class QuestionReport:
 
 
 def log_question(report: QuestionReport) -> None:
-    """One line: the word ``question`` and the report as JSON."""
-    log.info("question %s", json.dumps(asdict(report)))
+    """One line: the word ``question`` and the report as JSON. The JSON log format also gets the
+    report's values as fields of its own."""
+    fields = asdict(report)
+    log.info("question %s", json.dumps(fields), extra={"fields": fields})
 
 
 class Percentiles(BaseModel):
