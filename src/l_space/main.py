@@ -5,6 +5,8 @@ from collections.abc import AsyncIterator, Mapping
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.trustedhost import TrustedHostMiddleware
 
 from l_space import __version__
 from l_space.api.admin import router as admin_router
@@ -112,6 +114,22 @@ def create_app() -> FastAPI:
     app.add_middleware(
         BodyLimitMiddleware, limits={("POST", "/library/import"): settings.max_upload_bytes}
     )
+    if settings.cors_origins:
+        app.add_middleware(
+            CORSMiddleware,
+            allow_origins=settings.cors_origins,
+            allow_methods=["GET", "POST", "DELETE"],
+            allow_headers=["Authorization", "Content-Type"],
+            # A browser script sees only these response headers unless they are listed: the
+            # retry time of a 429, and the name of the export download.
+            expose_headers=["Retry-After", "Content-Disposition"],
+            allow_credentials=False,  # bearer tokens in a header; there are no cookies
+            max_age=600,
+        )
+    if settings.allowed_hosts:
+        # Added last, so it is outermost: a request for another host is refused before anything
+        # else (CORS, the body limit, authentication) looks at it.
+        app.add_middleware(TrustedHostMiddleware, allowed_hosts=settings.allowed_hosts)
     app.include_router(auth_router)
     app.include_router(admin_router)
     app.include_router(router)
