@@ -1,4 +1,4 @@
-.PHONY: install test lint migrate migration up up-postgres down pull-model demo eval eval-validate
+.PHONY: install test lint migrate migration up up-postgres up-proxy down pull-model demo eval eval-validate
 
 install:
 	pip install -e ".[dev]"
@@ -23,6 +23,10 @@ up:
 # The app on Postgres (needs POSTGRES_PASSWORD, letters and digits only; see compose.postgres.yaml)
 up-postgres:
 	docker compose -f compose.yaml -f compose.postgres.yaml up --build
+
+# The app behind Caddy with TLS on ports 80 and 443 (set L_SPACE_DOMAIN; see compose.proxy.yaml)
+up-proxy:
+	docker compose -f compose.yaml -f compose.proxy.yaml up --build
 
 down:
 	docker compose down

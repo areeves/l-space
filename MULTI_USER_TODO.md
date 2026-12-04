@@ -3,7 +3,7 @@
 **Status:** Phases 0.5 to 3 are merged (data layer on SQLAlchemy Core and Alembic, tenancy,
 authentication, upload import, the model gate, cache, rate limits and metrics). Phase 4
 (account data, pagination, settings, HTTP hygiene) is merged; Phase 5 (packaging and
-deployment) has begun (steps 1 to 3: the suite on Postgres, a Postgres compose overlay, CI). `main` is still `f9b3d35`.
+deployment) has begun (steps 1 to 4: the suite on Postgres, a Postgres compose overlay, CI, a TLS proxy overlay). `main` is still `f9b3d35`.
 
 **Branch policy:** `main` stays single-user and `multi-user` is cut from it (at `f9b3d35`,
 after PR #4). Nothing here is promised to merge. The rule: **whenever `main` moves, merge
@@ -920,8 +920,32 @@ Steps, in this order (the first is the risky one and everything else is packagin
    checked by parsing it and by running both of its commands locally (SQLite: 1,114 passed, 116 skipped;
    Postgres whole suite: 1,201 passed, 29 skipped). If the push needs the `workflow` token
    scope, that is a repository setting, not something the code can fix.
-4. [ ] Reverse proxy with TLS (for example Caddy), or a documented plain-HTTP dev mode;
+4. [x] Reverse proxy with TLS (for example Caddy), or a documented plain-HTTP dev mode;
    `L_SPACE_TRUST_X_FORWARDED_FOR` is turned on here and nowhere else.
+
+   *Done* (`mu/5-4-proxy`). Both: plain `make up` is documented as the HTTP development mode,
+   and an opt-in overlay `compose.proxy.yaml` (`make up-proxy`) adds Caddy 2 with
+   `deploy/Caddyfile`. Caddy terminates TLS (Let's Encrypt for a real `L_SPACE_DOMAIN`, its own
+   CA for `localhost`), keeps its certificates in a volume, and sets `X-Forwarded-For` to the one
+   address it saw (`header_up`, a replacement, so a forged header from the client is gone). The
+   overlay un-publishes the app's port (`ports: !reset []`), so Caddy is the only client, and
+   only there sets `L_SPACE_TRUST_X_FORWARDED_FOR=true` with one hop; `L_SPACE_ALLOWED_HOSTS` is
+   the domain; HSTS stays off until the owner sets `L_SPACE_HSTS_SECONDS`, because it cannot be
+   undone for the length of the max-age. The proxy's response timeout is five minutes, above the
+   gate's wait plus an answer. An overlay again (see step 2) so `make up` is unchanged; the three
+   files combine.
+
+   Tests (5 more in `tests/test_deployment_files.py`): the app is unpublished and trusts one
+   forwarded hop, trust is set in no other compose file and `.env.example` keeps it false, Caddy
+   is pinned and keeps its certificates, the Caddyfile replaces the header and proxies to
+   `app:8000`, and the proxy timeout exceeds twice the gate wait. `docker compose config`
+   accepts the overlay alone and combined with Postgres. A live uvicorn run with the overlay's
+   settings: the allowed host is answered, another `Host` is a 400.
+
+   Not covered: Caddy was not run (no Docker daemon, no Caddy binary here), so the Caddyfile
+   syntax, certificate issuance and the HTTP-to-HTTPS redirect are untested; the app's own port
+   is not published but its network is shared with Ollama and Postgres. Health checks of the
+   proxy come with step 5.
 5. [ ] Split the Dockerfile into a dev/test image and a runtime image (the runtime image
    currently installs `.[dev]` and copies `tests/` and `evals/`); run as non-root; add a
    healthcheck; pin the Ollama image tag; one worker (Phase 3 step 3).

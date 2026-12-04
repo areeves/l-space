@@ -65,6 +65,24 @@ database fails at connect). Moving an existing SQLite library across is not auto
 the CSV again into the new database. Switching back to plain `make up` uses SQLite again; the
 two databases are separate.
 
+**HTTPS.** `make up` serves plain HTTP on port 8000: the development mode, for your own machine.
+For anything reachable by others, `make up-proxy` (`compose.proxy.yaml`) puts Caddy in front:
+
+```bash
+L_SPACE_DOMAIN=books.example.com make up-proxy     # DNS must point here; ports 80 and 443 open
+```
+
+Caddy gets and renews a Let's Encrypt certificate itself and redirects HTTP to HTTPS (without
+`L_SPACE_DOMAIN` it serves `https://localhost` with a certificate from its own CA, which browsers
+warn about). The app's port is no longer published, so Caddy is the only way in; that is what
+makes it safe for the overlay to set `L_SPACE_TRUST_X_FORWARDED_FOR=true` (it is on nowhere
+else), because Caddy replaces the header with the one address it saw. The app only answers to
+`L_SPACE_DOMAIN` (`L_SPACE_ALLOWED_HOSTS`). Once HTTPS works, also set `L_SPACE_HSTS_SECONDS`
+(for example `31536000`; browsers then refuse plain HTTP for that long). Combine with Postgres by
+listing both overlays: `docker compose -f compose.yaml -f compose.postgres.yaml -f
+compose.proxy.yaml up --build`. The proxy waits up to five minutes for a model answer, longer
+than the app's own gate.
+
 ### Your own library
 
 l-space reads the CSV export of the
