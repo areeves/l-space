@@ -1,0 +1,34 @@
+# Run l-space on Postgres instead of SQLite. Add this file to the base one:
+#
+#   POSTGRES_PASSWORD=$(openssl rand -hex 24) docker compose -f compose.yaml -f compose.postgres.yaml up --build
+#   (or `make up-postgres`, which reads POSTGRES_PASSWORD from the environment or .env)
+#
+# The password goes into a database URL, so keep it to letters and digits (a hex string is
+# right); characters like @ : / # would need URL-encoding. The app migrates the schema on start,
+# as it does on SQLite. The database is never published to the host: only the app can reach it.
+services:
+  app:
+    environment:
+      L_SPACE_DATABASE_URL: postgresql+psycopg://l_space:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD (letters and digits only)}@db:5432/l_space
+    depends_on:
+      db:
+        condition: service_healthy
+
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: l_space
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD (letters and digits only)}
+      POSTGRES_DB: l_space
+      # The app needs a UTF-8 database (a SQL_ASCII one fails at connect).
+      POSTGRES_INITDB_ARGS: --encoding=UTF8
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U l_space -d l_space"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  postgres-data:

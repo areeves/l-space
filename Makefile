@@ -1,4 +1,4 @@
-.PHONY: install test lint migrate migration up down pull-model demo eval eval-validate
+.PHONY: install test lint migrate migration up up-postgres down pull-model demo eval eval-validate
 
 install:
 	pip install -e ".[dev]"
@@ -19,6 +19,10 @@ migration:
 
 up:
 	docker compose up --build
+
+# The app on Postgres (needs POSTGRES_PASSWORD, letters and digits only; see compose.postgres.yaml)
+up-postgres:
+	docker compose -f compose.yaml -f compose.postgres.yaml up --build
 
 down:
 	docker compose down

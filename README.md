@@ -46,10 +46,22 @@ L_SPACE_TEST_POSTGRES_URL=postgresql+psycopg://postgres@127.0.0.1:5432/lspace_te
 # API (http://localhost:8000/docs)
 uvicorn l_space.main:app --reload
 
-# Docker (app + Ollama)
+# Docker (app + Ollama, SQLite in ./data)
 make up
 make pull-model      # one-time model download
+
+# Docker on Postgres: an opt-in overlay adds a Postgres 16 service and points the app at it
+export POSTGRES_PASSWORD=$(openssl rand -hex 24)   # letters and digits: it goes into a URL
+make up-postgres
 ```
+
+`compose.postgres.yaml` keeps the database off the host's network (no published port; only the
+app reaches it), stores it in the named volume `postgres-data`, makes the app wait for the
+database's healthcheck, and sets `L_SPACE_DATABASE_URL` for the app. The schema is migrated on
+start, as on SQLite. The database must be UTF-8 (the service is created that way; a SQL_ASCII
+database fails at connect). Moving an existing SQLite library across is not automatic: import
+the CSV again into the new database. Switching back to plain `make up` uses SQLite again; the
+two databases are separate.
 
 ### Your own library
 
