@@ -37,6 +37,12 @@ make install
 make demo            # imports data/sample/library.csv and runs two exact queries
 pytest
 
+# The store tests also run on Postgres when you point them at a throwaway server
+# (each store gets its own schema, dropped afterwards; use a database you can lose):
+L_SPACE_TEST_POSTGRES_URL=postgresql+psycopg://postgres@127.0.0.1:5432/lspace_test pytest
+# ...and L_SPACE_TEST_DATABASE=postgres runs the whole suite on it, not just the store tests.
+# Without the URL the Postgres cases are skipped. `pip install '.[postgres]'` adds the driver.
+
 # API (http://localhost:8000/docs)
 uvicorn l_space.main:app --reload
 

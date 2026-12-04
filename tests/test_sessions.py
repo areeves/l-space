@@ -90,15 +90,17 @@ def test_an_idle_session_stays_dead(store, alice):
 
 def last_used(store):
     with store.engine.connect() as conn:
-        return conn.execute(select(tables.sessions.c.last_used_at)).scalar_one()
+        value = conn.execute(select(tables.sessions.c.last_used_at)).scalar_one()
+    # SQLite hands back the UTC time without a zone; Postgres an aware one, in its own zone.
+    return value.replace(tzinfo=UTC) if value.tzinfo is None else value.astimezone(UTC)
 
 
 def test_use_is_recorded_at_most_once_a_minute(store, alice):
     token = login(store, alice)
     store.user_for_token(token, POLICY, T0 + timedelta(seconds=30))
-    assert last_used(store).replace(tzinfo=UTC) == T0
+    assert last_used(store) == T0
     store.user_for_token(token, POLICY, T0 + timedelta(minutes=2))
-    assert last_used(store).replace(tzinfo=UTC) == T0 + timedelta(minutes=2)
+    assert last_used(store) == T0 + timedelta(minutes=2)
 
 
 # --- revocation ----------------------------------------------------------------------------

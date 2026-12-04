@@ -2,8 +2,8 @@
 
 **Status:** Phases 0.5 to 3 are merged (data layer on SQLAlchemy Core and Alembic, tenancy,
 authentication, upload import, the model gate, cache, rate limits and metrics). Phase 4
-(account data, pagination, settings, HTTP hygiene) is done once its last PR merges; Phase 5
-(packaging and deployment) is next. `main` is still `f9b3d35`.
+(account data, pagination, settings, HTTP hygiene) is merged; Phase 5 (packaging and
+deployment) has begun with step 1 (the suite on Postgres). `main` is still `f9b3d35`.
 
 **Branch policy:** `main` stays single-user and `multi-user` is cut from it (at `f9b3d35`,
 after PR #4). Nothing here is promised to merge. The rule: **whenever `main` moves, merge
@@ -212,7 +212,7 @@ checklist after this list is grouped by step.
 4. [x] `mu/05-4-query-expressions`: `build_where` returns a SQLAlchemy expression; a
    dialect-aware `contains()` (`instr` on SQLite, `strpos` on Postgres, never LIKE);
    `title_order()` (`COLLATE "C"` on Postgres); the store's queries are built with `select()`;
-   compile tests for both dialects (Postgres is compiled, not yet run).
+   compile tests for both dialects (Postgres is compiled here; it runs since Phase 5 step 1).
 5. [x] `mu/05-5-alembic`: Alembic baseline `0001` (hand-written, inside the package so it
    ships in the wheel); `l-space migrate`; `Settings.auto_migrate` (default on) runs it at app
    and CLI start, and when off the app refuses to start on an out-of-date database; the whole
@@ -228,8 +228,8 @@ checklist after this list is grouped by step.
 Order: steps 1 and 2 in parallel (both add the same dependency lines, so they merge
 cleanly), then 3, then 4 and 5 (independent of each other), then 6.
 
-- [x] Add dependencies: `sqlalchemy>=2` and `alembic`. The Postgres driver (`psycopg`) waits
-  for phase 5, but write everything dialect-aware now.
+- [x] Add dependencies: `sqlalchemy>=2` and `alembic`. The Postgres driver (`psycopg`) came in
+  phase 5; everything was written dialect-aware first.
 - [x] **Schema as code.** Define `books`, `book_people`, `book_series`, `book_tags` once as
   SQLAlchemy `Table` objects on a shared `MetaData` (new module, for example
   `library/tables.py`): same columns, the `role` CHECK, `ON DELETE CASCADE` foreign keys and
@@ -264,8 +264,7 @@ cleanly), then 3, then 4 and 5 (independent of each other), then 6.
   path on a v2 file database and on a legacy database.
 - [x] Adapt `tests/test_store_schema.py`: the derived-columns invariant and the cascade and
   re-import tests stay; the legacy-rebuild and atomic-rebuild tests become migrate tests.
-- [x] Parametrize the store fixture over database back ends (SQLite only for now; Postgres
-  is added in phase 5).
+- [x] Parametrize the store fixture over database back ends (Postgres was added in phase 5).
 - [x] **Acceptance:** the existing suite passes with only import and fixture changes; ruff is
   clean; `EXPLAIN QUERY PLAN` on SQLite still uses the same indexes for the same queries; no
   API behaviour change.
@@ -835,12 +834,44 @@ migrations are out of the request path (`prepare_database` migrates at startup, 
 
 Steps, in this order (the first is the risky one and everything else is packaging):
 
-1. [ ] **The differential suite on Postgres, on its own.** Add the Postgres driver and the
+1. [x] **The differential suite on Postgres, on its own.** Add the Postgres driver and the
    dialect pieces (`strpos` substring, upsert, `COLLATE "C"` ordering), verify the Alembic
    revisions run on Postgres, and run the existing store tests against both databases through
    the parametrized fixture, against a throwaway Postgres (a local container or a CI service),
    with no change to `compose.yaml` or the deployment. That is what the pure-Python oracle was
    built for. Include the last-administrator concurrency test (Deferred defects D-2).
+
+   *Done* (`mu/5-1-postgres`). `psycopg[binary]` is an optional extra (`postgres`, also in
+   `dev`). `L_SPACE_TEST_POSTGRES_URL` points the tests at a throwaway server: each store gets
+   a fresh schema (`options=-csearch_path=...`; the same path key gives the same schema, which
+   is how the restart tests reopen a database), all dropped at the end of the session. Without
+   the variable the Postgres cases skip. The store fixture, the schema tests and the Alembic
+   tests (fresh, idempotent, no drift against the metadata, upgrade from 0004, 0006 downgrade)
+   run on SQLite and Postgres; the tests that replay the pre-ownership history stay SQLite-only
+   (that rebuild is SQLite's). `L_SPACE_TEST_DATABASE=postgres` runs the whole suite on it:
+   1,187 passed, 29 skipped (the SQLite-only cases), against 1,100 passed on SQLite alone.
+   Non-SQLite engines now use `pool_timeout` and `pool_pre_ping`.
+
+   Running the suite there found two real bugs, both now fixed and tested
+   (`tests/test_store_concurrency.py`, with a sleep after the write so the race is not luck):
+   - **D-2.** Two administrators disabling or deleting each other at once both passed the
+     "last administrator" check (READ COMMITTED lets two single-statement guards pass). Fixed
+     with `SELECT ... FOR UPDATE` on the enabled administrators, in id order, before the
+     guarded statement. SQLite skips the lock: its writer is already exclusive, and a read
+     before the write fails to upgrade there ("database is locked").
+   - **First-question collision.** Two first questions of the day for one user both inserted a
+     usage row; the loser's unique violation was reported as an unknown user. The count is now
+     one `INSERT ... ON CONFLICT DO UPDATE ... WHERE used < limit RETURNING used`. `RETURNING`,
+     not `rowcount`, because Postgres reports -1 for an INSERT.
+
+   Mutation check (`$S/mutate12.py`, 16 mutants): 13 killed outright, `COLLATE "C"` is killed by
+   the compile test (the test database's locale is C.UTF-8, so no run can tell the orders
+   apart). Two survive and are accepted: the lock's `ORDER BY id` (it only prevents a deadlock
+   between two lockers, which no deterministic test produces) and restricting the lock to
+   administrators (locking more rows is slower, not wrong).
+
+   Not covered: the server must be UTF-8 (a SQL_ASCII database returns bytes and fails inside
+   SQLAlchemy at connect; a startup check is a candidate for step 2), and CI is step 3.
 2. [ ] Postgres service in `compose.yaml` and the app pointed at it (`L_SPACE_DATABASE_URL`).
 3. [ ] CI: pytest and ruff on both databases.
 4. [ ] Reverse proxy with TLS (for example Caddy), or a documented plain-HTTP dev mode;
@@ -880,10 +911,9 @@ surprise; they are listed so they are not rediscovered.
 - **D-1. The login throttle's lock is untested.** Python's GIL hides the race a missing lock in
   `api/throttle.py` would allow, so no test fails without it. Documented, not asserted. Fix if
   the throttle ever moves to a table or another process model.
-- **D-2. Last-administrator race on Postgres.** `set_disabled` refuses to disable the only
-  enabled administrator with one conditional UPDATE, which is atomic on SQLite's pool of one.
-  On Postgres two administrators disabling each other at the same instant could both pass;
-  it needs row locks or SERIALIZABLE. Fix in Phase 5 step 1, with a concurrency test.
+- **D-2. Last-administrator race on Postgres.** *Fixed in Phase 5 step 1.* `set_disabled` and
+  `delete_user` lock the enabled administrator rows (`FOR UPDATE`, id order) on Postgres before
+  the guarded statement; `tests/test_store_concurrency.py` fails without the lock.
 - **D-3. Upload CPU is unbounded inside the limits.** The 20 MB, 20,000-row and 1 MB-field
   limits protect disk and memory, not CPU: a file at the limits is still fully parsed in a
   worker thread. Fix only if the Phase 3 metrics show it matters (a parse timeout, or a

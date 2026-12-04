@@ -32,6 +32,7 @@ from sqlalchemy import (
     true,
     update,
 )
+from sqlalchemy.dialects import postgresql, sqlite
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.compiler import compiles
 from sqlalchemy.sql.elements import ColumnElement
@@ -286,6 +287,29 @@ def _user(row) -> User:
     )
 
 
+def _insert_for(dialect_name: str):
+    """The INSERT construct that has ``ON CONFLICT`` for this database."""
+    return postgresql.insert if dialect_name == "postgresql" else sqlite.insert
+
+
+def _lock_enabled_administrators(conn) -> None:
+    """Take a row lock on every enabled administrator, in id order, so that two requests that
+    would each leave the other as the last one take turns (on Postgres, READ COMMITTED lets both
+    pass a check made inside one statement). The second waits here, then makes its check against
+    what the first committed. SQLite has no row locks and needs none: its single writer already
+    serializes them (a read first would only make it fail to upgrade to a write when another
+    request holds the lock, so nothing is done there)."""
+    if conn.dialect.name != "postgresql":
+        return
+    u = tables.users
+    conn.execute(
+        select(u.c.id)
+        .where(u.c.is_admin == true(), u.c.disabled == false())
+        .order_by(u.c.id)
+        .with_for_update()
+    ).all()
+
+
 class SqlLibraryStore(LibraryStore):
     def __init__(self, engine: Engine):
         """The tables must already exist: ``migrate(engine)`` creates and upgrades them."""
@@ -328,9 +352,9 @@ class SqlLibraryStore(LibraryStore):
         with self.engine.begin() as conn:
             where = [u.c.id == user_id]
             if disabled:
-                # One conditional UPDATE, so the "last administrator" check and the change cannot
-                # be separated by another request. (On Postgres two administrators disabling each
-                # other at once still need row locks or SERIALIZABLE: Postgres phase.)
+                # One conditional UPDATE, after the administrators' rows are locked, so the "last
+                # administrator" check and the change cannot be separated by another request.
+                _lock_enabled_administrators(conn)
                 other_admin = u.alias("other")
                 where.append(
                     or_(
@@ -462,24 +486,22 @@ class SqlLibraryStore(LibraryStore):
         if limit < 1:
             return False
         u = tables.ask_usage
-        today = and_(u.c.user_id == user_id, u.c.day == day)
+        # One statement: add the day's row, or count one more on it while there is room. It is
+        # the test and the count at once, and a concurrent first question of the day updates the
+        # row the other just made instead of colliding with it. It returns the row, and nothing
+        # only when the limit is reached (RETURNING, since Postgres reports no row count for an
+        # INSERT).
+        upsert = _insert_for(self.engine.dialect.name)(u).values(user_id=user_id, day=day, used=1)
+        upsert = upsert.on_conflict_do_update(
+            index_elements=[u.c.user_id, u.c.day],
+            set_={"used": u.c.used + 1},
+            where=u.c.used < limit,
+        ).returning(u.c.used)
         try:
             with self.engine.begin() as conn:
-                # The conditional UPDATE comes first: it is the test and the count at once, and
-                # as a write it holds SQLite's write lock until the end, so nobody can add the
-                # day's row between the SELECT and the INSERT below. (On Postgres two first
-                # questions of a day could still collide there: use ON CONFLICT, Postgres phase.)
-                counted = conn.execute(
-                    update(u).where(today, u.c.used < limit).values(used=u.c.used + 1)
-                )
-                if counted.rowcount:
-                    return True
-                if conn.execute(select(u.c.used).where(today)).first() is not None:
-                    return False  # the limit is reached
-                conn.execute(insert(u).values(user_id=user_id, day=day, used=1))
+                return conn.execute(upsert).first() is not None
         except IntegrityError as exc:  # the user does not exist
             raise UnknownUser(user_id) from exc
-        return True
 
     def refund_question(self, user_id: int, day: date) -> None:
         u = tables.ask_usage
@@ -502,8 +524,9 @@ class SqlLibraryStore(LibraryStore):
         u = tables.users
         other_admin = u.alias("other")
         with self.engine.begin() as conn:
-            # One conditional DELETE, like ``set_disabled``: the last-administrator check and
-            # the removal cannot be separated by another request.
+            # One conditional DELETE after the locks, like ``set_disabled``: the last-administrator
+            # check and the removal cannot be separated by another request.
+            _lock_enabled_administrators(conn)
             deleted = conn.execute(
                 delete(u).where(
                     u.c.id == user_id,

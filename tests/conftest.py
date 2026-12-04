@@ -27,8 +27,15 @@ def library(books):
     return store
 
 
-# Store back ends the shared store tests run against. Postgres joins this list in phase 5.
-STORE_BACKENDS = ["sqlite-memory", "sqlite-file"]
+# Store back ends the shared store tests run against. Postgres runs when L_SPACE_TEST_POSTGRES_URL
+# is set (see tests/stores.py) and is skipped otherwise.
+STORE_BACKENDS = ["sqlite-memory", "sqlite-file", "postgres"]
+
+
+def pytest_sessionfinish(session, exitstatus):
+    from stores import drop_postgres_schemas
+
+    drop_postgres_schemas()
 
 
 @pytest.fixture(scope="module", params=STORE_BACKENDS)
@@ -43,7 +50,7 @@ def empty_library(request, tmp_path_factory):
     path = ":memory:"
     if request.param == "sqlite-file":
         path = tmp_path_factory.mktemp("store") / "t.db"
-    store = new_store(path)
+    store = new_store(path, postgres=request.param == "postgres")
     noise = store.create_user("noise")
     store.for_user(noise.id).import_books(
         b.model_copy(update={"title": f"Noise {b.title}", "my_rating": 5.0, "finished": False})

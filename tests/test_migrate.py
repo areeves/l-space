@@ -9,7 +9,7 @@ from alembic import command
 from alembic.autogenerate import compare_metadata
 from alembic.runtime.migration import MigrationContext
 from alembic.util.exc import CommandError
-from sqlalchemy import create_engine, text
+from sqlalchemy import create_engine, inspect, text
 
 from awkward import EXTRA
 from l_space.core.settings import Settings
@@ -34,6 +34,7 @@ from l_space.library.store_sql import (
     index_rows,
 )
 from l_space.library.tables import metadata
+from stores import new_postgres_schema, skip_without_postgres
 from test_store_schema import assert_index_matches_blob
 
 SAMPLE = Path(__file__).parent.parent / "data" / "sample" / "library.csv"
@@ -50,10 +51,26 @@ def schema(engine) -> list[tuple]:
 
 
 @pytest.fixture
-def engine(tmp_path):
+def sqlite_engine(tmp_path):
     engine = create_db_engine(f"sqlite:///{tmp_path / 't.db'}")
     yield engine
     engine.dispose()
+
+
+@pytest.fixture(params=["sqlite", "postgres"])
+def engine(request, tmp_path):
+    """A new, empty database of each kind (Postgres: a fresh schema, when one is configured)."""
+    if request.param == "sqlite":
+        engine = create_db_engine(f"sqlite:///{tmp_path / 't.db'}")
+    else:
+        skip_without_postgres()
+        engine = create_db_engine(new_postgres_schema())
+    yield engine
+    engine.dispose()
+
+
+def table_names(engine) -> list[str]:
+    return sorted(inspect(engine).get_table_names())
 
 
 def test_a_fresh_database_is_created_at_head(engine):
@@ -84,11 +101,11 @@ def test_head_matches_the_table_definitions(engine):
     assert diff == []
 
 
-def test_head_creates_the_same_schema_as_the_metadata(engine):
-    migrate(engine)
+def test_head_creates_the_same_schema_as_the_metadata(sqlite_engine):
+    migrate(sqlite_engine)
     reference = create_engine("sqlite://")
     metadata.create_all(reference)
-    ours = [row for row in schema(engine) if row[0] != "alembic_version"]
+    ours = [row for row in schema(sqlite_engine) if row[0] != "alembic_version"]
     assert ours == schema(reference)
 
 
@@ -121,7 +138,7 @@ def test_0006_can_be_undone(engine):
     migrate(engine)
     with engine.begin() as conn:
         command.downgrade(alembic_config(conn), "0004")
-    assert "ask_usage" not in [name for name, _ in schema(engine)]
+    assert "ask_usage" not in table_names(engine)
     migrate(engine)
     assert current_revision(engine) == head_revision()
 
@@ -351,16 +368,16 @@ def test_a_blank_owner_name_is_refused_and_nothing_changes(engine):
     assert current_revision(engine) is None
 
 
-def test_upgrading_a_populated_database_keeps_every_book_and_child_row(engine):
-    baseline_database(engine)
-    before = snapshot(engine)
+def test_upgrading_a_populated_database_keeps_every_book_and_child_row(sqlite_engine):
+    baseline_database(sqlite_engine)
+    before = snapshot(sqlite_engine)
     assert before["people"] and before["series"] and before["tags"]  # the trap needs children
 
-    migrate(engine)
+    migrate(sqlite_engine)
 
-    after = snapshot(engine)
+    after = snapshot(sqlite_engine)
     assert after == before  # books, children and the autoincrement counter, untouched
-    with engine.connect() as conn:
+    with sqlite_engine.connect() as conn:
         rows = conn.exec_driver_sql("SELECT user_id, public_id FROM books").all()
         owner_id = conn.exec_driver_sql("SELECT id FROM users").scalar()
         assert conn.exec_driver_sql("PRAGMA foreign_keys").scalar() == 1  # restored
@@ -368,25 +385,25 @@ def test_upgrading_a_populated_database_keeps_every_book_and_child_row(engine):
     public_ids = [public_id for _, public_id in rows]
     assert len(set(public_ids)) == len(public_ids) == len(before["books"])
     assert all(len(p) >= 16 for p in public_ids)
-    assert assert_index_matches_blob(library_of(engine)) == len(before["books"])
+    assert assert_index_matches_blob(library_of(sqlite_engine)) == len(before["books"])
 
 
-def test_the_upgraded_schema_is_the_fresh_one(engine, tmp_path):
-    baseline_database(engine)
-    migrate(engine)
+def test_the_upgraded_schema_is_the_fresh_one(sqlite_engine, tmp_path):
+    baseline_database(sqlite_engine)
+    migrate(sqlite_engine)
     fresh = create_db_engine(f"sqlite:///{tmp_path / 'fresh.db'}")
     migrate(fresh)
-    assert schema(engine) == schema(fresh)
+    assert schema(sqlite_engine) == schema(fresh)
     fresh.dispose()
 
 
-def test_ids_are_not_reused_after_the_upgrade(engine):
-    baseline_database(engine)
-    seq_before = snapshot(engine)["sequence"][0][0]
-    migrate(engine)
-    store = library_of(engine)
+def test_ids_are_not_reused_after_the_upgrade(sqlite_engine):
+    baseline_database(sqlite_engine)
+    seq_before = snapshot(sqlite_engine)["sequence"][0][0]
+    migrate(sqlite_engine)
+    store = library_of(sqlite_engine)
     store.import_books([*store.all_books(), Book(source_id="NEW", title="New")])
-    with engine.connect() as conn:
+    with sqlite_engine.connect() as conn:
         new_id = conn.exec_driver_sql("SELECT id FROM books WHERE source_id = 'NEW'").scalar()
     assert new_id > seq_before
 
