@@ -14,6 +14,7 @@ State is per process and lost on restart. With several workers each has its own 
 Postgres phase should keep them in a table).
 """
 
+import ipaddress
 import math
 import threading
 import time
@@ -136,12 +137,17 @@ class LoginThrottle:
 
 
 def client_address(request: Request, settings: Settings) -> str:
-    """Who is connecting. The last X-Forwarded-For entry is the one our own proxy added, but
-    only when told to trust it: otherwise the header is ignored, since a client can write
-    anything in it."""
+    """Who is connecting. Behind ``trusted_proxy_hops`` reverse proxies it is the entry that many
+    places from the end of X-Forwarded-For (what the outermost proxy of ours saw), but only when
+    told to trust the header: otherwise it is ignored, since a client can write anything in it.
+    An entry that is not an IP address, or a header with fewer entries than there are proxies,
+    is not believed either; the address of the connection is used."""
     if settings.trust_x_forwarded_for:
-        forwarded = request.headers.get("x-forwarded-for", "")
-        last = forwarded.rsplit(",", 1)[-1].strip()
-        if last:
-            return last
+        entries = [e.strip() for e in request.headers.get("x-forwarded-for", "").split(",")]
+        hops = settings.trusted_proxy_hops
+        if len(entries) >= hops:
+            try:
+                return str(ipaddress.ip_address(entries[-hops]))
+            except ValueError:
+                pass
     return request.client.host if request.client else "unknown"

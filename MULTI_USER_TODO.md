@@ -1,8 +1,9 @@
 # Multi-user rework (experimental)
 
 **Status:** Phases 0.5 to 3 are merged (data layer on SQLAlchemy Core and Alembic, tenancy,
-authentication, upload import, the model gate, cache, rate limits and metrics). Phase 4 is in
-progress: the account data item is done. `main` is still `f9b3d35`.
+authentication, upload import, the model gate, cache, rate limits and metrics). Phase 4
+(account data, pagination, settings, HTTP hygiene) is done once its last PR merges; Phase 5
+(packaging and deployment) is next. `main` is still `f9b3d35`.
 
 **Branch policy:** `main` stays single-user and `multi-user` is cut from it (at `f9b3d35`,
 after PR #4). Nothing here is promised to merge. The rule: **whenever `main` moves, merge
@@ -645,8 +646,8 @@ application where they can be tested and measured. Steps (branches `mu/3-N-...`,
    - Tests: each outcome logged and counted; which samples enter which ring; percentiles and
      ring size; the line holding no question or title; the real gate's depths; concurrent
      records; the admin-only route. Mutation-checked.
-   - Not covered: the "Logs contain no question text" security item stays open, because
-     exception text from the database layer is not checked here.
+   - Not covered here: the "Logs contain no question text" security item; Phase 4 item 4
+     closed it (database error parameters, access-log query strings).
 
 Decisions (Phase 3), proposed; change any before the step that needs it:
 
@@ -792,8 +793,43 @@ migrations are out of the request path (`prepare_database` migrates at startup, 
     host matching (ports, wildcard, lookalikes, refused before auth), CORS (preflight, other
     origins, methods, headers, exposed headers, no credentials, a real 429, with hosts).
     Mutation-checked.
-- [ ] Security headers, trusted-proxy handling, request-id middleware, structured logs. Do not
+- [x] Security headers, trusted-proxy handling, request-id middleware, structured logs. Do not
   log question text or library contents. (The CORS allowlist was done with the settings.)
+  (`mu/4-4-http-hygiene`)
+  - **Security headers** (`api/hygiene.py`, pure ASGI): `nosniff`, `X-Frame-Options: DENY`,
+    `Referrer-Policy: no-referrer`, `Cache-Control: no-store`, and `Content-Security-Policy:
+    default-src 'none'; frame-ancestors 'none'`, on every response (outermost middleware, so a
+    refused host or a 413 has them too). `/docs` and `/redoc` get no CSP (they load from a CDN
+    and run inline script) but the rest. A header a route already set is kept. HSTS only with
+    `L_SPACE_HSTS_SECONDS` > 0, because it is wrong over plain HTTP.
+  - **Request id:** `X-Request-ID` taken from the request if it is 1 to 64 of `[A-Za-z0-9._-]`,
+    else a new uuid hex; on every response (exposed to CORS); in a context variable that a log
+    record factory copies onto every record, so any line written during the request has it.
+  - **Trusted proxies:** `L_SPACE_TRUSTED_PROXY_HOPS` (default 1, so nothing changes for the
+    one-proxy case). The client address is the entry that many places from the end of
+    `X-Forwarded-For`; it must parse as an IP address (and is written in one canonical form),
+    and a header with fewer entries than hops is not believed; otherwise the peer address is
+    used. Before, the last entry was taken whatever it held, so a proxy that passed junk
+    through made junk throttle keys.
+  - **Structured logs** (`core/logs.py`): `L_SPACE_LOG_FORMAT=text|json`. Text gains the request
+    id. JSON is one object per line (`time`, `level`, `logger`, `request_id`, `message`, the
+    `fields` of the call, `exception`), applied to uvicorn's own loggers too so the output has
+    one format. The per-question line passes its values as fields. `L_SPACE_LOG_LEVEL` is now
+    validated.
+  - **Library content out of the logs:** the query string is removed from `uvicorn.access`
+    records (a page cursor is a title); every engine is made with `hide_parameters=True`, so a
+    database error does not print the statement's values (titles, book JSON). Our own log
+    calls were audited: the question line holds ids, counts and flags only, and the one
+    `warning` that prints an exception is about the model server.
+  - **Not done:** an unexpected exception from a library keeps its message in uvicorn's
+    traceback; none of our code puts a question or a title in an exception message (checked in
+    `ask/` and `api/`), but a library could. No `Content-Length`-less or slow-client limits
+    (that is the proxy's job, Phase 5).
+  - Tests: headers on every kind of response, docs exemption, HSTS, route headers kept; ids
+    kept, replaced, on errors, in log records and reset afterwards; the JSON formatter and
+    both formats end to end; configuring twice; the access filter; hidden parameters (and
+    that the test fails without them); client address with many hops, junk, short headers and
+    IPv6. Mutation-checked.
 
 ### Phase 5: Packaging and deployment
 
@@ -885,7 +921,9 @@ surprise; they are listed so they are not rediscovered.
 - [x] Passwords: argon2, throttled login, hashed and revocable session tokens; CSRF
   protection only if cookie transport is added later.
 - [ ] CORS allowlist; secrets from the environment only; no secrets in the image.
-- [ ] Logs contain no question text, titles or other library content.
+- [x] Logs contain no question text, titles or other library content. (Phase 4 item 4: the
+  question line, the access log's query strings and database error parameters; the remaining
+  gap is an unexpected library exception's own message in a traceback.)
 - [ ] Prompt injection: imported titles and blurbs reach the writer prompt. With correct
   scoping the blast radius is the user's own data, and the grounding check stays in place.
   Re-verify that nothing from another user can enter a prompt.

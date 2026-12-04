@@ -11,6 +11,7 @@ from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from l_space import __version__
 from l_space.api.admin import router as admin_router
 from l_space.api.auth import router as auth_router
+from l_space.api.hygiene import REQUEST_ID_HEADER, RequestIdMiddleware, SecurityHeadersMiddleware
 from l_space.api.limits import BodyLimitMiddleware, UserLocks
 from l_space.api.routes import router
 from l_space.api.throttle import LoginThrottle
@@ -18,6 +19,7 @@ from l_space.ask.cache import ModelCache
 from l_space.ask.gate import LlmGate
 from l_space.ask.metrics import AskMetrics
 from l_space.ask.ratelimit import TokenBucket
+from l_space.core.logs import configure_logging
 from l_space.core.settings import get_settings
 from l_space.library.migrate import prepare_database
 from l_space.library.store import LibraryStore, SessionPolicy
@@ -90,7 +92,7 @@ def start_warmup(settings, writer, router) -> threading.Thread | None:
 
 def create_app() -> FastAPI:
     settings = get_settings()
-    logging.basicConfig(level=settings.log_level)
+    configure_logging(settings.log_level, settings.log_format)
     docs = settings.docs_enabled
     app = FastAPI(
         title="l-space",
@@ -122,7 +124,7 @@ def create_app() -> FastAPI:
             allow_headers=["Authorization", "Content-Type"],
             # A browser script sees only these response headers unless they are listed: the
             # retry time of a 429, and the name of the export download.
-            expose_headers=["Retry-After", "Content-Disposition"],
+            expose_headers=["Retry-After", "Content-Disposition", REQUEST_ID_HEADER],
             allow_credentials=False,  # bearer tokens in a header; there are no cookies
             max_age=600,
         )
@@ -130,6 +132,9 @@ def create_app() -> FastAPI:
         # Added last, so it is outermost: a request for another host is refused before anything
         # else (CORS, the body limit, authentication) looks at it.
         app.add_middleware(TrustedHostMiddleware, allowed_hosts=settings.allowed_hosts)
+    # Outermost of all, so that every response has the headers and an id, a refused host included.
+    app.add_middleware(SecurityHeadersMiddleware, hsts_seconds=settings.hsts_seconds)
+    app.add_middleware(RequestIdMiddleware)
     app.include_router(auth_router)
     app.include_router(admin_router)
     app.include_router(router)
