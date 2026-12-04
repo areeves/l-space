@@ -1,6 +1,9 @@
 """The derived columns and child tables must always agree with the ``data`` blob."""
 
+import re
 from pathlib import Path
+
+from sqlalchemy import text
 
 from awkward import EXTRA
 from l_space.ingestion.loaders import load_ale_csv
@@ -18,9 +21,14 @@ def make_store(path=":memory:") -> SqlUserLibrary:
 
 
 def sql(store: SqlUserLibrary, query: str, params=()) -> list[tuple]:
-    """Run raw SQL on the store's engine and return plain tuples."""
+    """Run raw SQL on the store's engine and return plain tuples. ``?`` marks a parameter."""
     with store.engine.connect() as conn:
-        return [tuple(row) for row in conn.exec_driver_sql(query, params).all()]
+        if store.engine.dialect.name == "sqlite":
+            return [tuple(row) for row in conn.exec_driver_sql(query, params).all()]
+        marks = iter(range(len(params)))
+        named = re.sub(r"\?", lambda _: f":p{next(marks)}", query)
+        values = {f"p{i}": value for i, value in enumerate(params)}
+        return [tuple(row) for row in conn.execute(text(named), values).all()]
 
 
 def child_rows(store: SqlUserLibrary, table: str, book_id: int) -> list:

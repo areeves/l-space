@@ -366,7 +366,17 @@ def test_other_databases_get_the_same_protection(monkeypatch):
     monkeypatch.setattr("l_space.library.engine.create_engine",
                         lambda url, **kwargs: seen.update(kwargs) or SimpleNamespace())
     create_db_engine("postgresql://u:p@h/d")
-    assert seen == {"hide_parameters": True}
+    assert seen["hide_parameters"] is True
+    assert seen["pool_pre_ping"] is True  # a restarted server costs a retry, not a failed request
+    assert seen["pool_timeout"] == 30.0
+
+
+def test_the_pool_timeout_reaches_other_databases(monkeypatch):
+    seen = {}
+    monkeypatch.setattr("l_space.library.engine.create_engine",
+                        lambda url, **kwargs: seen.update(kwargs) or SimpleNamespace())
+    create_db_engine("postgresql://u:p@h/d", pool_timeout=7)
+    assert seen["pool_timeout"] == 7
 
 
 # --- the client address ----------------------------------------------------------------------

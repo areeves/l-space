@@ -33,14 +33,20 @@ def create_db_engine(
     pool_timeout: float = DEFAULT_POOL_TIMEOUT,
     busy_timeout_ms: int = BUSY_TIMEOUT_MS,
 ) -> Engine:
-    """Create the engine for ``url``. Other databases get SQLAlchemy's defaults for now.
+    """Create the engine for ``url``.
+
+    SQLite gets its pool of one. Any other database gets a normal pool that waits at most
+    ``pool_timeout`` seconds for a connection and checks a connection is alive before using it,
+    so a restarted database server costs one retry rather than a failed request.
 
     Every engine hides statement parameters from the errors it raises: they hold library content
     (titles, the JSON of a book), which must not reach the logs in a traceback.
     """
     url = make_url(url)
     if url.get_backend_name() != "sqlite":
-        return create_engine(url, hide_parameters=True)
+        return create_engine(
+            url, pool_timeout=pool_timeout, pool_pre_ping=True, hide_parameters=True
+        )
     return _create_sqlite_engine(url, pool_timeout, busy_timeout_ms)
 
 

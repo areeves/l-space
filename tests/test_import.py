@@ -21,10 +21,19 @@ def ids(store) -> dict[str, int]:
     return dict(sql(store, "SELECT source_id, id FROM books"))
 
 
-def changes(store) -> int:
-    """Rows the database has modified so far (SQLite's own counter)."""
+def changes(store):
+    """Something that is equal before and after exactly when no row was written. SQLite counts
+    the rows it has modified so far; Postgres has no such counter, but a row that was rewritten
+    (or added, or removed) has a different physical address or transaction id."""
     with store.engine.connect() as conn:
-        return conn.connection.dbapi_connection.total_changes
+        if store.engine.dialect.name == "sqlite":
+            return conn.connection.dbapi_connection.total_changes
+        rows = []
+        for table in ("books", "book_people", "book_series", "book_tags"):
+            rows += conn.exec_driver_sql(
+                f"SELECT '{table}', ctid::text, xmin::text FROM {table} ORDER BY 2"
+            ).all()
+        return [tuple(row) for row in rows]
 
 
 def edited(book: Book, **fields) -> Book:
