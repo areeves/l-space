@@ -1,0 +1,19 @@
+# Reverse proxy for compose.proxy.yaml. L_SPACE_DOMAIN is the public name:
+#   - a real domain (DNS pointing here, ports 80 and 443 reachable): Caddy gets and renews a
+#     Let's Encrypt certificate by itself and redirects HTTP to HTTPS;
+#   - `localhost` (the default): Caddy makes a certificate from its own private CA, which your
+#     browser will warn about until you trust it. That is for trying the setup, not for users.
+{$L_SPACE_DOMAIN:localhost} {
+	encode zstd gzip
+
+	reverse_proxy app:8000 {
+		# Exactly one entry, the address Caddy saw, whatever the client sent. The app reads the
+		# last entry (L_SPACE_TRUSTED_PROXY_HOPS=1), so a forged header cannot name another client.
+		header_up X-Forwarded-For {remote_host}
+		# Questions wait for a local model; the app's own gate (L_SPACE_LLM_MAX_WAIT_SECONDS)
+		# bounds the wait, so the proxy must be more patient than that.
+		transport http {
+			response_header_timeout 5m
+		}
+	}
+}

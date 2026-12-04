@@ -1,0 +1,39 @@
+# Put l-space behind Caddy, which terminates TLS. Add this file to the base one:
+#
+#   L_SPACE_DOMAIN=books.example.com docker compose -f compose.yaml -f compose.proxy.yaml up --build
+#   (or `make up-proxy`; combine with compose.postgres.yaml by listing both -f files)
+#
+# Without L_SPACE_DOMAIN the site is https://localhost with a certificate from Caddy's own CA.
+# The app's port is no longer published: the only way in is through Caddy, so the client
+# address the app trusts (X-Forwarded-For, set by Caddy) cannot be forged by connecting directly.
+# Plain `docker compose up` (no overlay) stays the plain-HTTP development mode on port 8000.
+services:
+  app:
+    ports: !reset []
+    environment:
+      # Safe only because Caddy is the sole client of the app and always sets the header.
+      L_SPACE_TRUST_X_FORWARDED_FOR: "true"
+      L_SPACE_TRUSTED_PROXY_HOPS: "1"
+      # Only answer to the public name. Set L_SPACE_HSTS_SECONDS (for example 31536000) once
+      # HTTPS works, because browsers then refuse plain HTTP for that long.
+      L_SPACE_ALLOWED_HOSTS: ${L_SPACE_DOMAIN:-localhost}
+      L_SPACE_HSTS_SECONDS: ${L_SPACE_HSTS_SECONDS:-0}
+
+  caddy:
+    image: caddy:2
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      L_SPACE_DOMAIN: ${L_SPACE_DOMAIN:-localhost}
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on:
+      - app
+
+volumes:
+  caddy-data:
+  caddy-config:
