@@ -3,7 +3,7 @@
 **Status:** Phases 0.5 to 3 are merged (data layer on SQLAlchemy Core and Alembic, tenancy,
 authentication, upload import, the model gate, cache, rate limits and metrics). Phase 4
 (account data, pagination, settings, HTTP hygiene) is merged; Phase 5 (packaging and
-deployment) has begun (steps 1 and 2: the suite on Postgres, a Postgres compose overlay). `main` is still `f9b3d35`.
+deployment) has begun (steps 1 to 3: the suite on Postgres, a Postgres compose overlay, CI). `main` is still `f9b3d35`.
 
 **Branch policy:** `main` stays single-user and `multi-user` is cut from it (at `f9b3d35`,
 after PR #4). Nothing here is promised to merge. The rule: **whenever `main` moves, merge
@@ -897,7 +897,29 @@ Steps, in this order (the first is the risky one and everything else is packagin
    (health, migrate). The UTF-8 startup check suggested in step 1 is not added: a SQL_ASCII
    database fails inside SQLAlchemy before any check of ours could run, and the overlay creates
    the database as UTF-8, so the README says so instead.
-3. [ ] CI: pytest and ruff on both databases.
+3. [x] CI: pytest and ruff on both databases.
+
+   *Done* (`mu/5-3-ci`). `.github/workflows/ci.yml`, on pushes to `main` and `multi-user` and on
+   every pull request, with a read-only token and actions pinned to a major version. Jobs:
+   `lint` (`ruff check .`) and `test`, a matrix over `sqlite` and `postgres` with
+   `fail-fast: false` so one database's failure does not hide the other's. The SQLite job runs
+   plain `pytest` (the Postgres cases skip). The Postgres job has a `postgres:16` service
+   (UTF-8, waits on `pg_isready`) and runs the **whole** suite with
+   `L_SPACE_TEST_DATABASE=postgres`, which includes the Postgres-only concurrency tests. Python
+   3.12, as in the Dockerfile; 3.11 (the declared minimum) is not in the matrix. `ruff format`
+   is not checked: 42 files predate it and would be rewritten, which is a separate change.
+
+   `tests/test_ci_workflow.py` (7 tests) parses the workflow so that it cannot silently stop
+   covering a database: ruff is run, both databases are in the matrix, the Postgres step has the
+   URL and the whole-suite switch and points at the service's own credentials, the SQLite step
+   sees no Postgres variables, and the permissions and pins hold. Ten mutants: nine killed; the
+   one survivor renames the test database consistently in the service and the URL, which is
+   equivalent.
+
+   Not covered: the workflow has not run on GitHub (it first runs on this PR), and it was only
+   checked by parsing it and by running both of its commands locally (SQLite: 1,114 passed, 116 skipped;
+   Postgres whole suite: 1,201 passed, 29 skipped). If the push needs the `workflow` token
+   scope, that is a repository setting, not something the code can fix.
 4. [ ] Reverse proxy with TLS (for example Caddy), or a documented plain-HTTP dev mode;
    `L_SPACE_TRUST_X_FORWARDED_FOR` is turned on here and nowhere else.
 5. [ ] Split the Dockerfile into a dev/test image and a runtime image (the runtime image

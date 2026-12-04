@@ -42,6 +42,8 @@ pytest
 L_SPACE_TEST_POSTGRES_URL=postgresql+psycopg://postgres@127.0.0.1:5432/lspace_test pytest
 # ...and L_SPACE_TEST_DATABASE=postgres runs the whole suite on it, not just the store tests.
 # Without the URL the Postgres cases are skipped. `pip install '.[postgres]'` adds the driver.
+# CI (.github/workflows/ci.yml) does exactly this: ruff, then the suite on SQLite and the whole
+# suite on a Postgres 16 service, as separate jobs.
 
 # API (http://localhost:8000/docs)
 uvicorn l_space.main:app --reload
