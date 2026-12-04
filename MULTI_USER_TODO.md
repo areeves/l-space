@@ -3,7 +3,7 @@
 **Status:** Phases 0.5 to 3 are merged (data layer on SQLAlchemy Core and Alembic, tenancy,
 authentication, upload import, the model gate, cache, rate limits and metrics). Phase 4
 (account data, pagination, settings, HTTP hygiene) is merged; Phase 5 (packaging and
-deployment) has begun with step 1 (the suite on Postgres). `main` is still `f9b3d35`.
+deployment) has begun (steps 1 and 2: the suite on Postgres, a Postgres compose overlay). `main` is still `f9b3d35`.
 
 **Branch policy:** `main` stays single-user and `multi-user` is cut from it (at `f9b3d35`,
 after PR #4). Nothing here is promised to merge. The rule: **whenever `main` moves, merge
@@ -872,7 +872,31 @@ Steps, in this order (the first is the risky one and everything else is packagin
 
    Not covered: the server must be UTF-8 (a SQL_ASCII database returns bytes and fails inside
    SQLAlchemy at connect; a startup check is a candidate for step 2), and CI is step 3.
-2. [ ] Postgres service in `compose.yaml` and the app pointed at it (`L_SPACE_DATABASE_URL`).
+2. [x] Postgres service in `compose.yaml` and the app pointed at it (`L_SPACE_DATABASE_URL`).
+
+   *Done* (`mu/5-2-compose-postgres`). **Deviation:** the service is in an opt-in overlay,
+   `compose.postgres.yaml` (`make up-postgres`, or `-f compose.yaml -f compose.postgres.yaml`),
+   not in `compose.yaml` itself. Compose interpolates a whole file, so a required
+   `POSTGRES_PASSWORD` in the base file would break the SQLite default for everyone; the
+   overlay keeps `make up` exactly as it was. The overlay adds a `postgres:16` service (major
+   version pinned, UTF-8 forced, named volume `postgres-data`, `pg_isready` healthcheck, **no
+   published port**), makes the app wait for it to be healthy, and sets `L_SPACE_DATABASE_URL`
+   (the app migrates on start). The password is required (`${POSTGRES_PASSWORD:?...}`, no
+   default) and must be letters and digits, because compose cannot URL-encode it into the URL.
+   The runtime image already has the driver (it installs `.[dev]`; step 5 must keep the
+   `postgres` extra when it splits the image). No data moves between SQLite and Postgres:
+   re-import the CSV.
+
+   Tests (`tests/test_deployment_files.py`): the base file is still SQLite; the overlay's URL
+   parses through `Settings` to `postgresql+psycopg` at host `db` with the database service's
+   own user, password and name; the app waits for health; the image is pinned, UTF-8, persistent
+   and unpublished; the password has no default. Nine mutants of the overlay were all killed.
+
+   Not covered: the stack was not started (no Docker daemon here), only `docker compose config`
+   on both file sets and a live uvicorn run against Postgres 16 with the same URL shape
+   (health, migrate). The UTF-8 startup check suggested in step 1 is not added: a SQL_ASCII
+   database fails inside SQLAlchemy before any check of ours could run, and the overlay creates
+   the database as UTF-8, so the README says so instead.
 3. [ ] CI: pytest and ruff on both databases.
 4. [ ] Reverse proxy with TLS (for example Caddy), or a documented plain-HTTP dev mode;
    `L_SPACE_TRUST_X_FORWARDED_FOR` is turned on here and nowhere else.
