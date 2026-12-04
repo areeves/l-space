@@ -10,6 +10,9 @@ readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
     "fastapi>=0.115",
+    # fastapi 0.165 calls opentelemetry's get_logger with positional arguments that 1.46 made
+    # keyword-only, so every request raises TypeError. Drop this cap once fastapi is fixed.
+    "opentelemetry-api<1.46",
     "uvicorn[standard]>=0.30",
     "pydantic>=2.7",
     "pydantic-settings>=2.3",
