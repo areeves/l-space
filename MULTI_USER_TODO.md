@@ -3,7 +3,7 @@
 **Status:** Phases 0.5 to 3 are merged (data layer on SQLAlchemy Core and Alembic, tenancy,
 authentication, upload import, the model gate, cache, rate limits and metrics). Phase 4
 (account data, pagination, settings, HTTP hygiene) is merged; Phase 5 (packaging and
-deployment) has begun (steps 1 to 4: the suite on Postgres, a Postgres compose overlay, CI, a TLS proxy overlay). `main` is still `f9b3d35`.
+deployment) has begun (steps 1 to 5: the suite on Postgres, a Postgres compose overlay, CI, a TLS proxy overlay, the split images). `main` is still `f9b3d35`.
 
 **Branch policy:** `main` stays single-user and `multi-user` is cut from it (at `f9b3d35`,
 after PR #4). Nothing here is promised to merge. The rule: **whenever `main` moves, merge
@@ -946,9 +946,47 @@ Steps, in this order (the first is the risky one and everything else is packagin
    syntax, certificate issuance and the HTTP-to-HTTPS redirect are untested; the app's own port
    is not published but its network is shared with Ollama and Postgres. Health checks of the
    proxy come with step 5.
-5. [ ] Split the Dockerfile into a dev/test image and a runtime image (the runtime image
+5. [x] Split the Dockerfile into a dev/test image and a runtime image (the runtime image
    currently installs `.[dev]` and copies `tests/` and `evals/`); run as non-root; add a
    healthcheck; pin the Ollama image tag; one worker (Phase 3 step 3).
+
+   *Done* (`mu/5-5-dockerfile`). One multi-stage `Dockerfile`: `base`, `dev` (`.[dev]`, tests,
+   evals, sample) and `runtime`, last so compose builds it (`target: runtime`). Runtime: `.[postgres]`
+   only, user `lspace` (uid 10001), `--workers 1`, a `HEALTHCHECK`, no tests, evals or sample.
+   - **Healthcheck** is `python -m l_space.healthcheck` (new `healthcheck.py`; the slim image has
+     no curl). It sends a `Host` the app accepts: with `L_SPACE_ALLOWED_HOSTS` set (the proxy
+     overlay) a request to `127.0.0.1` is a 400, so the first allowed host is used (`*.x.y` becomes
+     `health.x.y`). Caddy now waits for the app to be healthy.
+   - **Dependencies pinned**: `constraints.txt` (41 exact versions, from a clean Python 3.12
+     environment; `make lock` rewrites it), used by both images and by CI, so CI tests what
+     ships. This is the follow-up to the OpenTelemetry break in PR #38; `opentelemetry-api<1.46`
+     stays in `pyproject.toml` and a test checks the pin honours it. Upstream breaks now reach us
+     only when someone regenerates the lock.
+   - **Ollama** pinned to `0.40.16` (the version in use). `.dockerignore` keeps local databases
+     and `.env` out of the build context.
+   - **Deviation: the data folder is a named volume** (`l-space-data`), not the `./data` bind
+     mount. A non-root user cannot write to a folder owned by the host user, and step 7 wanted a
+     named volume anyway. Existing users copy their database across once (README has the
+     command). The runtime image has no sample library, so `make demo` runs on the host and in
+     Docker an import is piped in or uploaded.
+
+   Tests (`tests/test_images.py`, `tests/test_healthcheck.py`): stage order and the compose
+   target, no dev tools, tests or evals in runtime, non-root with a writable data folder, a
+   healthcheck and one worker, every install uses the constraints, every dependency in
+   `pyproject.toml` is pinned exactly and the otel pin honours the cap, Ollama pinned, named
+   volume, `.dockerignore`; and the healthcheck's Host choice, exit codes and failure modes against
+   a stand-in server. 21 mutants of these files; all killed except one equivalent (a
+   non-2xx answer already raises in `urlopen`, so the explicit status test is redundant).
+
+   Checked by hand because there is no Docker daemon here: a plain `pip install -c
+   constraints.txt ".[postgres]"` into an empty environment (no pytest or ruff), run as the
+   unprivileged `nobody` user from a directory without `src/`: the app migrated a fresh database
+   in a directory only that user could write, the healthcheck exited 0 with the right `Host` and
+   1 with the wrong one; the suite passes with the constraints installed on Python 3.12
+   (1,119 passed). **Not covered:** the image itself was never built or run, so the Dockerfile's
+   syntax, the `useradd`/`chown` layer, the volume's first-use ownership and the container
+   healthcheck status are untested; run `make up` once. Compose still shares one network, and
+   Ollama's port is still published (step 6).
 6. [ ] Do not publish Ollama's port 11434 to the host.
 7. [ ] Backup instructions for the database volume: SQLite's online backup (`VACUUM INTO` or
    the backup API) rather than a plain file copy, on a named Docker volume, not a bind mount;

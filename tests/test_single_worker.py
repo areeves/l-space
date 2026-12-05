@@ -47,8 +47,10 @@ def test_the_app_refuses_to_start_and_leaves_the_database_alone(tmp_path, monkey
     assert not db.exists()
 
 
-def test_the_docker_image_runs_exactly_one_worker():
+def test_every_docker_image_runs_exactly_one_worker():
     dockerfile = (Path(__file__).parent.parent / "Dockerfile").read_text()
-    (line,) = [line for line in dockerfile.splitlines() if line.startswith("CMD ")]
-    command = json.loads(line.removeprefix("CMD "))
-    assert command[command.index("--workers") + 1] == "1"
+    lines = [line for line in dockerfile.splitlines() if line.startswith("CMD ")]
+    assert len(lines) == 2  # the dev and the runtime image
+    for line in lines:
+        command = json.loads(line.removeprefix("CMD "))
+        assert command[command.index("--workers") + 1] == "1"

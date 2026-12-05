@@ -1,6 +1,8 @@
 services:
   app:
-    build: .
+    build:
+      context: .
+      target: runtime
     ports:
       - "8000:8000"
     environment:
@@ -22,13 +24,15 @@ services:
       L_SPACE_ASK_REFILL_SECONDS: ${L_SPACE_ASK_REFILL_SECONDS:-12}
       L_SPACE_ASK_DAILY_QUOTA: ${L_SPACE_ASK_DAILY_QUOTA:-200}
     volumes:
-      - ./data:/app/data
+      # A named volume, not ./data: the app runs as a non-root user, who could not write to a
+      # folder owned by yours. (To bring an existing ./data/l-space.db across, see the README.)
+      - l-space-data:/app/data
     depends_on:
       - ollama
 
   # Local model server. Pull a model once with: make pull-model
   ollama:
-    image: ollama/ollama:latest
+    image: ollama/ollama:0.40.16
     environment:
       # Keep both the router and writer models in memory so questions don't reload them.
       OLLAMA_MAX_LOADED_MODELS: 2
@@ -38,4 +42,5 @@ services:
       - ollama-models:/root/.ollama
 
 volumes:
+  l-space-data:
   ollama-models:
