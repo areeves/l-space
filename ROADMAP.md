@@ -72,9 +72,8 @@ Windows paths, so both failed**. Files now cross the container boundary on stdin
 (`exec cat`, `run -T ... 'cat > ...' < file`), and the README's backup, restore and
 move-to-volume commands were changed to match. The same run also showed the restore check
 passing without a restore (the data was never changed), so the script now empties the library
-after the backup and asserts 0 before the restore and 12 after. `MODE=postgres` then failed at once: `COMPOSE_FILE` is split on `:` on Linux but on `;` for the Windows `docker.exe` (Cygwin), so the script now passes `-f` flags, and the README sets `COMPOSE_PATH_SEPARATOR=:` explicitly. **Result:** the base, Postgres and proxy variants all pass on the author's machine. Only
-`WITH_MODEL=1` (pull the model, ask a real question) is not yet run; it is slow and optional.
-**Step 1 is done.**
+after the backup and asserts 0 before the restore and 12 after. `MODE=postgres` then failed at once: `COMPOSE_FILE` is split on `:` on Linux but on `;` for the Windows `docker.exe` (Cygwin), so the script now passes `-f` flags, and the README sets `COMPOSE_PATH_SEPARATOR=:` explicitly. **Result:** the base, Postgres and proxy variants and `WITH_MODEL=1` (pull the model, ask a
+real question) all pass on the author's machine. **Step 1 is done.**
 
 ### 2. Close the open security-checklist items
 
