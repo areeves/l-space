@@ -234,6 +234,13 @@ costs the same however far in it is. A cursor is opaque: one the API did not iss
 ## Asking questions
 
 Needs the Ollama model (`make up` and `make pull-model`, or a local Ollama on port 11434).
+In Docker, Ollama's port is **not published**: only the app, on the compose network, can reach
+it (Ollama has no authentication). To run `make eval` or `l-space ask` from the host against the
+containerised model, add the loopback overlay, which publishes it on `127.0.0.1` only:
+
+```bash
+docker compose -f compose.yaml -f compose.ollama-host.yaml up
+```
 
 ```bash
 l-space ask "Which narrators do I listen to the most?"

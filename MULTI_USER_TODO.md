@@ -3,7 +3,7 @@
 **Status:** Phases 0.5 to 3 are merged (data layer on SQLAlchemy Core and Alembic, tenancy,
 authentication, upload import, the model gate, cache, rate limits and metrics). Phase 4
 (account data, pagination, settings, HTTP hygiene) is merged; Phase 5 (packaging and
-deployment) has begun (steps 1 to 5: the suite on Postgres, a Postgres compose overlay, CI, a TLS proxy overlay, the split images). `main` is still `f9b3d35`.
+deployment) has begun (steps 1 to 6: the suite on Postgres, a Postgres compose overlay, CI, a TLS proxy overlay, the split images, Ollama unpublished). `main` is still `f9b3d35`.
 
 **Branch policy:** `main` stays single-user and `multi-user` is cut from it (at `f9b3d35`,
 after PR #4). Nothing here is promised to merge. The rule: **whenever `main` moves, merge
@@ -987,7 +987,25 @@ Steps, in this order (the first is the risky one and everything else is packagin
    syntax, the `useradd`/`chown` layer, the volume's first-use ownership and the container
    healthcheck status are untested; run `make up` once. Compose still shares one network, and
    Ollama's port is still published (step 6).
-6. [ ] Do not publish Ollama's port 11434 to the host.
+6. [x] Do not publish Ollama's port 11434 to the host.
+
+   *Done* (`mu/5-6-ollama-port`). `compose.yaml` no longer has `ports` on `ollama`; only the app
+   reaches it, by name on the compose network. **Deviation (small):** host-side development
+   (`make eval`, `l-space ask` outside Docker) did use that port, so an opt-in
+   `compose.ollama-host.yaml` publishes it on `127.0.0.1` only (not reachable from other machines)
+   with a comment not to use it on a server. Without it the host cannot reach the model; with the
+   proxy or Postgres overlays nothing changes.
+
+   Tests (4 more in `tests/test_images.py`, over every `compose*.yaml`): the base file publishes
+   no Ollama port; the only Ollama mapping anywhere is `127.0.0.1:11434:11434`; no file
+   publishes the database; the app is published by the base file alone and cleared by the proxy
+   overlay. 6 mutants (a published port, all interfaces, `0.0.0.0`, a published db, a restored
+   app port) killed. `docker compose config` shows no published Ollama port for the base file
+   and the loopback binding for the overlay.
+
+   Not covered: nothing was started (no Docker daemon), so "unreachable from the LAN" is read
+   from the resolved config, not probed. Ollama still shares the compose network with the app
+   (and Postgres): anything that gets code execution in the app can reach it.
 7. [ ] Backup instructions for the database volume: SQLite's online backup (`VACUUM INTO` or
    the backup API) rather than a plain file copy, on a named Docker volume, not a bind mount;
    `pg_dump` for Postgres.
@@ -1067,7 +1085,8 @@ surprise; they are listed so they are not rediscovered.
   Re-verify that nothing from another user can enter a prompt.
 - [x] LLM cost control: queue bounds, quotas, model-output cache.
 - [ ] Account deletion removes all of a user's rows.
-- [ ] Ollama is not reachable from outside the compose network.
+- [x] Ollama is not reachable from outside the compose network (Phase 5 step 6; the optional
+  `compose.ollama-host.yaml` is loopback-only).
 
 ---
 

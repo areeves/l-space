@@ -8,6 +8,8 @@ import pytest
 
 yaml = pytest.importorskip("yaml")
 
+from test_deployment_files import Reset, load_compose
+
 ROOT = Path(__file__).parent.parent
 
 
@@ -90,3 +92,31 @@ def test_the_build_context_keeps_databases_out_but_the_sample_in():
     lines = (ROOT / ".dockerignore").read_text().splitlines()
     assert "data/*" in lines and "!data/sample" in lines
     assert ".env" in lines and ".git" in lines
+
+
+# --- what is reachable from the host ---------------------------------------------------------
+
+COMPOSE_FILES = sorted(p.name for p in ROOT.glob("compose*.yaml"))
+
+
+def published(name: str, service: str) -> list[str]:
+    ports = load_compose(name).get("services", {}).get(service, {}).get("ports", [])
+    return [] if isinstance(ports, Reset) else [str(p) for p in ports]
+
+
+def test_ollama_is_not_published_by_the_base_file():
+    assert published("compose.yaml", "ollama") == []
+
+
+def test_the_only_ollama_port_anywhere_is_on_the_hosts_loopback():
+    mappings = [(f, p) for f in COMPOSE_FILES for p in published(f, "ollama")]
+    assert mappings == [("compose.ollama-host.yaml", "127.0.0.1:11434:11434")]
+
+
+def test_the_database_is_published_nowhere():
+    assert [(f, p) for f in COMPOSE_FILES for p in published(f, "db")] == []
+
+
+def test_the_app_is_published_by_the_base_file_and_unpublished_behind_the_proxy():
+    assert published("compose.yaml", "app") == ["8000:8000"]
+    assert isinstance(load_compose("compose.proxy.yaml")["services"]["app"]["ports"], Reset)
