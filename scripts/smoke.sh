@@ -163,8 +163,17 @@ backup_restore_check() {
         out=$(dc exec -T app l-space backup /tmp/smoke-backup.db 2>&1)
         [[ "$out" == *"and 12 book(s), schema revision 0006"* ]] &&
             ok "l-space backup reported 12 books at schema revision 0006" || { bad "l-space backup said: $out"; return; }
-        dc cp app:/tmp/smoke-backup.db "$WORK/backup.db" >/dev/null 2>&1 && [[ -s "$WORK/backup.db" ]] &&
-            ok "the backup was copied out of the container" || { bad "docker compose cp"; return; }
+        if out=$(dc cp app:/tmp/smoke-backup.db "$WORK/backup.db" 2>&1) && [[ -s "$WORK/backup.db" ]]; then
+            ok "the backup was copied out of the container"
+        else
+            bad "docker compose cp said: ${out:-nothing} (file in the container: $(dc exec -T app ls -l /tmp/smoke-backup.db 2>&1))"
+            # Is it only `cp`? Streaming the file out through exec shows whether the file is fine.
+            if dc exec -T app cat /tmp/smoke-backup.db >"$WORK/backup.db" 2>/dev/null && [[ -s "$WORK/backup.db" ]]; then
+                printf '        (exec cat worked, so the backup file itself is fine; continuing with that copy)\n'
+            else
+                return
+            fi
+        fi
         dc exec -T app rm /tmp/smoke-backup.db
         expect "the copy holds 12 books" \
             "$(python3 -c "import sqlite3,sys; print(sqlite3.connect(sys.argv[1]).execute('select count(*) from books').fetchone()[0])" "$WORK/backup.db")" 12
