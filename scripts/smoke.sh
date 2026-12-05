@@ -24,7 +24,11 @@ FAIL=0
 BASE=http://localhost:8000
 CURL=(curl -s -m 20)
 
-dc() { docker compose -p "$PROJECT" "$@"; }
+# The compose files are passed with -f, not COMPOSE_FILE: that variable is split on ":" on Linux
+# but on ";" for the Windows docker.exe (Cygwin, WSL), where the ":" form is an invalid path.
+FILES=(-f compose.yaml)
+
+dc() { docker compose -p "$PROJECT" "${FILES[@]}" "$@"; }
 
 say() { printf '\n== %s\n' "$*"; }
 ok() { PASS=$((PASS + 1)); printf '  ok    %s\n' "$*"; }
@@ -204,13 +208,13 @@ cleanup() {
 
 main() {
     case "$MODE" in
-        base) export COMPOSE_FILE=compose.yaml ;;
+        base) ;;
         postgres)
-            export COMPOSE_FILE=compose.yaml:compose.postgres.yaml
+            FILES=(-f compose.yaml -f compose.postgres.yaml)
             export POSTGRES_PASSWORD="smoke$RANDOM$RANDOM"
             ;;
         proxy)
-            export COMPOSE_FILE=compose.yaml:compose.proxy.yaml
+            FILES=(-f compose.yaml -f compose.proxy.yaml)
             BASE=https://localhost
             CURL=(curl -s -k -m 20)
             ;;

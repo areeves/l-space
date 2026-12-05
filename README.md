@@ -284,7 +284,7 @@ docker compose start app
 ```
 
 **Postgres.** `l-space backup` refuses and points here; use `pg_dump` in the database
-container (add `export COMPOSE_FILE=compose.yaml:compose.postgres.yaml` first, so compose sees
+container (add `export COMPOSE_PATH_SEPARATOR=: COMPOSE_FILE=compose.yaml:compose.postgres.yaml` first, so compose sees
 the `db` service):
 
 ```bash
