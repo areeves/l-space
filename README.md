@@ -231,6 +231,64 @@ Books are ordered by title (code-point order), then by their public id, and the 
 position, so pages neither skip nor repeat books unless you re-import in between, and a page
 costs the same however far in it is. A cursor is opaque: one the API did not issue is a 400.
 
+### Backups
+
+The database holds every account, password hash and library, so back it up and **practise a
+restore**. Do not copy a SQLite file while the app runs (the copy can be torn mid-write), and
+do not back up by copying the volume's directory. The backup is a file with password and session
+hashes in it: keep it private (`chmod 600`) and off shared storage.
+
+**SQLite.** `l-space backup NEW_FILE` writes a consistent snapshot through SQLite (`VACUUM
+INTO`), safe while the app runs (it takes only a read lock, so an import in progress is not
+included until it commits). It never overwrites a file, writes under a temporary name, checks the
+copy with SQLite's integrity check, makes it readable by its owner only, and only then gives it
+its final name; it neither migrates nor creates anything. Locally:
+
+```bash
+l-space backup backups/l-space-$(date +%F).db
+```
+
+In Docker the database is in the `l-space-data` volume, so snapshot inside the container (not
+into the volume, which is the thing being protected) and copy the file out:
+
+```bash
+docker compose exec app l-space backup /tmp/backup.db
+docker compose cp app:/tmp/backup.db "./l-space-$(date +%F).db"
+docker compose exec app rm /tmp/backup.db
+```
+
+To restore: stop the app, put the file in place as the app's user, start it. The app checks the
+schema on start (migrating an older backup forward):
+
+```bash
+docker compose stop app
+docker compose run --rm --no-deps -v "$PWD/l-space-2026-12-04.db:/in/backup.db:ro" app \
+    cp /in/backup.db /app/data/l-space.db
+docker compose start app
+```
+
+**Postgres.** `l-space backup` refuses and points here; use `pg_dump` in the database
+container (add `export COMPOSE_FILE=compose.yaml:compose.postgres.yaml` first, so compose sees
+the `db` service):
+
+```bash
+docker compose exec -T db pg_dump -U l_space -Fc l_space > "l-space-$(date +%F).dump"
+```
+
+To restore, stop the app, load the dump over the database (`--clean --if-exists` drops what is
+there first), start the app:
+
+```bash
+docker compose stop app
+docker compose exec -T db pg_restore -U l_space --no-owner --clean --if-exists -d l_space \
+    < l-space-2026-12-04.dump
+docker compose start app
+```
+
+Nothing else needs a backup: the model volume is re-downloadable (`make pull-model`) and the
+caches and rate-limit counters live in memory. How often is up to you; a cron job running the
+commands above is enough. A backup you have never restored is a hope, not a backup.
+
 ## Asking questions
 
 Needs the Ollama model (`make up` and `make pull-model`, or a local Ollama on port 11434).
