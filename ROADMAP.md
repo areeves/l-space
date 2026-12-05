@@ -64,13 +64,13 @@ call; it is small either way). Shape:
 Acceptance: one command runs it end to end on the author's machine, and each variant passes;
 whatever it finds is fixed in step 3.
 
-**Status:** drafted (`scripts/smoke.sh`, `make smoke`), not yet run against Docker: the author
-needs to run it (there is no Docker daemon where it was written). What was verified: the script
-passes `shellcheck`; its API half (login, import, paging, headers, the 503 from `/ask`, metrics,
-export) passes 13 of 13 against a local server; the account-creation snippet works; with no
-Docker daemon it fails cleanly and tears down. What was not: everything that touches compose
-(`--wait`, `cp`, `run -v`, the Postgres and proxy variants, the container checks). Expect to fix
-small things; paste the output.
+**Status:** run once by the author against the base stack: 20 of 21 checks passed (build and
+`--wait`, account creation, the whole API half, non-root, healthy, Ollama's port closed, the
+clean 503, restart with data kept). The one failure was the script's own mistake: it expected
+"1 account" in the backup report, but every migrated database also has the default owner, so
+the count is 2; the check now asserts the books and the schema revision instead. Also noted:
+`HEAD /health` is a 405 (the header check now uses GET). **Still to run:** the backup and
+restore part after that fix, `MODE=postgres`, `MODE=proxy`, and `WITH_MODEL=1`.
 
 ### 2. Close the open security-checklist items
 

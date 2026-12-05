@@ -68,7 +68,7 @@ api_checks() {
     expect "a wrong password is refused" \
         "$(status -X POST "$BASE/auth/token" -d "username=$USERNAME" -d "password=wrong-wrong-wrong")" 401
 
-    "${CURL[@]}" -I "$BASE/health" | tr -d '\r' | grep -qi '^x-content-type-options: nosniff' &&
+    "${CURL[@]}" -D - -o /dev/null "$BASE/health" | tr -d '\r' | grep -qi '^x-content-type-options: nosniff' &&
         ok "security headers are present" || bad "security headers are missing"
 
     first=$("${CURL[@]}" "${auth[@]}" -F "file=@data/sample/library.csv" "$BASE/library/import")
@@ -149,6 +149,7 @@ restart_check() {
 
 backup_restore_check() {
     say "backup and restore"
+    local out
     if [[ "$MODE" == postgres ]]; then
         dc exec -T db pg_dump -U l_space -Fc l_space >"$WORK/backup.dump" && [[ -s "$WORK/backup.dump" ]] &&
             ok "pg_dump wrote a dump" || { bad "pg_dump"; return; }
@@ -157,8 +158,11 @@ backup_restore_check() {
             ok "pg_restore over the live database worked" || bad "pg_restore"
         dc start app >/dev/null 2>&1
     else
-        dc exec -T app l-space backup /tmp/smoke-backup.db | grep -q "Backed up 1 account(s) and 12 book(s)" &&
-            ok "l-space backup reported 1 account and 12 books" || { bad "l-space backup"; return; }
+        # The database also holds the default owner every migrated database has, so the account
+        # count is not asserted: the books are what matter.
+        out=$(dc exec -T app l-space backup /tmp/smoke-backup.db 2>&1)
+        [[ "$out" == *"and 12 book(s), schema revision 0006"* ]] &&
+            ok "l-space backup reported 12 books at schema revision 0006" || { bad "l-space backup said: $out"; return; }
         dc cp app:/tmp/smoke-backup.db "$WORK/backup.db" >/dev/null 2>&1 && [[ -s "$WORK/backup.db" ]] &&
             ok "the backup was copied out of the container" || { bad "docker compose cp"; return; }
         dc exec -T app rm /tmp/smoke-backup.db
