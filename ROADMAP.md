@@ -58,11 +58,22 @@ call; it is small either way). Shape:
 - Checks Ollama's port is not reachable from the host, and the app runs as a non-root user.
 - Backup and restore round trip: `l-space backup` in the container, `cp` out, restore, the
   book count is unchanged.
-- Variants through `COMPOSE_FILE`: the Postgres overlay; the proxy overlay (`curl -k` to
+- Variants through `-f` overlay files: the Postgres overlay; the proxy overlay (`curl -k` to
   `https://localhost`, which also checks the forwarded-address setting).
 
 Acceptance: one command runs it end to end on the author's machine, and each variant passes;
 whatever it finds is fixed in step 3.
+
+**Status:** run by the author on the base stack (Docker Desktop with the Windows `docker.exe`
+driven from WSL). Findings so far, all fixed: the script expected "1 account" in the backup
+report (it is 2: the default owner exists too); `HEAD /health` is a 405 (headers are now checked
+with GET); and **`docker compose cp` and `run -v` take host paths, which `docker.exe` reads as
+Windows paths, so both failed**. Files now cross the container boundary on stdin and stdout
+(`exec cat`, `run -T ... 'cat > ...' < file`), and the README's backup, restore and
+move-to-volume commands were changed to match. The same run also showed the restore check
+passing without a restore (the data was never changed), so the script now empties the library
+after the backup and asserts 0 before the restore and 12 after. `MODE=postgres` then failed at once: `COMPOSE_FILE` is split on `:` on Linux but on `;` for the Windows `docker.exe` (Cygwin), so the script now passes `-f` flags, and the README sets `COMPOSE_PATH_SEPARATOR=:` explicitly. **Result:** the base, Postgres and proxy variants and `WITH_MODEL=1` (pull the model, ask a
+real question) all pass on the author's machine. **Step 1 is done.**
 
 ### 2. Close the open security-checklist items
 

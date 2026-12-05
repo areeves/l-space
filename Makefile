@@ -1,7 +1,12 @@
-.PHONY: lock install test lint migrate migration up up-postgres up-proxy down pull-model demo eval eval-validate
+.PHONY: smoke lock install test lint migrate migration up up-postgres up-proxy down pull-model demo eval eval-validate
 
 # Rewrite constraints.txt: the exact versions the Docker images install. Run on Python 3.12
 # (the image's), in a clean virtual environment, after changing dependencies in pyproject.toml.
+# Build and use the real Docker stack from the outside, then tear it down (own compose project;
+# see scripts/smoke.sh for the variants: `make smoke MODE=postgres`, `MODE=proxy`, WITH_MODEL=1)
+smoke:
+	scripts/smoke.sh $(MODE)
+
 lock:
 	rm -rf .lock-env && python3.12 -m venv .lock-env
 	.lock-env/bin/pip install -e ".[dev]"
