@@ -36,8 +36,9 @@ services:
     environment:
       # Keep both the router and writer models in memory so questions don't reload them.
       OLLAMA_MAX_LOADED_MODELS: 2
-    ports:
-      - "11434:11434"
+    # No ports: only the app, on this compose network, can reach the model server (it has no
+    # authentication of its own). To run `make eval` or `l-space ask` from the host, add
+    # compose.ollama-host.yaml, which publishes it on the host's loopback only.
     volumes:
       - ollama-models:/root/.ollama
 
