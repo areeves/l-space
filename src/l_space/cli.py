@@ -11,6 +11,7 @@ from l_space.core.security import PasswordPolicyError, check_password_policy, ha
 from l_space.core.settings import get_settings
 from l_space.ingestion.loaders import InvalidLibraryFile
 from l_space.ingestion.service import EmptyImport, import_ale_file
+from l_space.library.backup import BackupError, backup_sqlite
 from l_space.library.engine import get_engine
 from l_space.library.migrate import migrate, prepare_database
 from l_space.library.store import LibraryStore, UsernameTaken
@@ -40,6 +41,10 @@ def main() -> None:
     create.add_argument("--admin", action="store_true", help="Make it an administrator")
     setpw = sub.add_parser("set-password", help="Set or change an account's password (asks for it)")
     setpw.add_argument("username")
+    backup = sub.add_parser(
+        "backup", help="Write a consistent copy of the SQLite database (safe while the app runs)"
+    )
+    backup.add_argument("destination", type=Path, help="A new file; it must not exist yet")
     sub.add_parser("series-gaps", help="Numbered series where you own later books but not earlier ones")
     sub.add_parser("narrators", help="Narrators ranked by number of audiobooks")
     args = parser.parse_args()
@@ -48,6 +53,12 @@ def main() -> None:
     if args.command == "migrate":
         migrate(get_engine(settings), args.owner or settings.default_owner)
         print("Database is up to date")
+        return
+    if args.command == "backup":  # never migrates or creates anything: it only reads
+        try:
+            print(backup_sqlite(get_engine(settings), args.destination).summary())
+        except BackupError as exc:
+            sys.exit(str(exc))
         return
     try:
         prepare_database(settings)

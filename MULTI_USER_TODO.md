@@ -3,7 +3,7 @@
 **Status:** Phases 0.5 to 3 are merged (data layer on SQLAlchemy Core and Alembic, tenancy,
 authentication, upload import, the model gate, cache, rate limits and metrics). Phase 4
 (account data, pagination, settings, HTTP hygiene) is merged; Phase 5 (packaging and
-deployment) has begun (steps 1 to 6: the suite on Postgres, a Postgres compose overlay, CI, a TLS proxy overlay, the split images, Ollama unpublished). `main` is still `f9b3d35`.
+deployment) is complete with its seventh step (the suite on Postgres, a Postgres compose overlay, CI, a TLS proxy overlay, the split images, Ollama unpublished, backups). `main` is still `f9b3d35`.
 
 **Branch policy:** `main` stays single-user and `multi-user` is cut from it (at `f9b3d35`,
 after PR #4). Nothing here is promised to merge. The rule: **whenever `main` moves, merge
@@ -1006,9 +1006,35 @@ Steps, in this order (the first is the risky one and everything else is packagin
    Not covered: nothing was started (no Docker daemon), so "unreachable from the LAN" is read
    from the resolved config, not probed. Ollama still shares the compose network with the app
    (and Postgres): anything that gets code execution in the app can reach it.
-7. [ ] Backup instructions for the database volume: SQLite's online backup (`VACUUM INTO` or
+7. [x] Backup instructions for the database volume: SQLite's online backup (`VACUUM INTO` or
    the backup API) rather than a plain file copy, on a named Docker volume, not a bind mount;
    `pg_dump` for Postgres.
+
+   *Done* (`mu/5-7-backup`). README section "Backups": commands for both databases, in Docker
+   and locally, each with a restore. **Addition:** `l-space backup NEW_FILE`
+   (`library/backup.py`) for SQLite, because the slim runtime image has no `sqlite3` binary, and
+   because the safety properties are worth testing rather than describing: `VACUUM INTO` through
+   SQLite (a consistent snapshot, read lock only); never overwrites; written to `*.partial`,
+   integrity-checked, `chmod 600` (it holds password and token hashes), then renamed, so a file
+   at the final name is always a good backup; it does not migrate or create a database; on
+   Postgres it refuses and points at `pg_dump`. It reports accounts, books and the schema
+   revision copied. In Docker the snapshot is made in the container's `/tmp` and copied out with
+   `docker compose cp`, not written into the volume it protects.
+
+   Tests (`tests/test_backup.py`, 12): a private, complete copy and its report; the copy opens
+   as a database and re-imports; an uncommitted writer neither blocks nor leaks into the copy;
+   no overwrite; missing folder, leftover partial, missing or in-memory source (nothing created);
+   Postgres refused; a failed snapshot, a non-database and a failed integrity check leave nothing
+   behind; and the result is a rebuilt snapshot, not a byte copy. 11 mutants of `backup.py`, all
+   killed (one, "a plain file copy", needed the last test).
+
+   Checked by hand on Postgres 16 (not in the suite): `pg_dump -Fc`, `pg_restore` into an empty
+   database and `--clean --if-exists` over one that is already loaded; both ended with 12 books
+   at revision 0006 and the app's CLI reading them. **Not covered:** the Docker command
+   sequences (`compose exec`, `cp`, `run -v`) were not run, since there is no daemon here: file
+   ownership of the copied-out backup and the `run -v` restore are as designed, not observed.
+   No scheduling is provided and none is tested; the README leaves frequency to the operator.
+   This completes Phase 5.
 
 ### Gate: local edits versus import (before any per-book edit API)
 
