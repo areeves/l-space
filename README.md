@@ -48,7 +48,7 @@ L_SPACE_TEST_POSTGRES_URL=postgresql+psycopg://postgres@127.0.0.1:5432/lspace_te
 # API (http://localhost:8000/docs)
 uvicorn l_space.main:app --reload
 
-# Docker (app + Ollama, SQLite in ./data)
+# Docker (app + Ollama, SQLite in the l-space-data volume)
 make up
 make pull-model      # one-time model download
 
@@ -64,6 +64,23 @@ start, as on SQLite. The database must be UTF-8 (the service is created that way
 database fails at connect). Moving an existing SQLite library across is not automatic: import
 the CSV again into the new database. Switching back to plain `make up` uses SQLite again; the
 two databases are separate.
+
+**The images.** `docker compose` builds the `runtime` image: the app and the Postgres driver,
+run as a non-root user (`lspace`, uid 10001) with one worker, a healthcheck on `/health`, and no
+tests, evals, sample data or dev tools. `docker build --target dev -t l-space-dev .` builds the
+other one, with all of those, for `docker run --rm l-space-dev pytest`. Both install the exact
+dependency versions in `constraints.txt` (CI does too), so a rebuild is the same software;
+`make lock` rewrites the file (Python 3.12, a clean environment) when `pyproject.toml`
+changes, and pulling in newer versions is a deliberate commit. Ollama is pinned to the version
+in `compose.yaml`.
+
+**Moving to the volume.** Because the app is no longer root, SQLite now lives in the named
+volume `l-space-data` instead of the `./data` folder (a folder owned by you is not writable by
+it). To keep an existing library, copy it across once, before the first `make up`:
+
+```bash
+docker compose run --rm --no-deps -v "$PWD/data:/old:ro" app cp /old/l-space.db /app/data/
+```
 
 **HTTPS.** `make up` serves plain HTTP on port 8000: the development mode, for your own machine.
 For anything reachable by others, `make up-proxy` (`compose.proxy.yaml`) puts Caddy in front:
@@ -225,8 +242,10 @@ curl -s localhost:8000/ask -H 'content-type: application/json' \
   -d '{"question": "Do I have gaps in any of my series?"}'
 ```
 
-Inside Docker, run the same commands with `docker compose exec app l-space ...`; the
-`./data` folder is mounted, so an import is shared with the host.
+Inside Docker, run the same commands with `docker compose exec app l-space ...`. The database
+lives in the `l-space-data` volume, not on the host, and the container's copy of the app has no
+sample library or eval files; import a CSV by piping it in
+(`docker compose exec -T app l-space import /dev/stdin < library.csv`) or through the API.
 
 How a question is answered:
 

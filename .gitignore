@@ -19,3 +19,4 @@ data/*.sqlite*
 
 # Local eval output
 evals/results*.json
+.lock-env

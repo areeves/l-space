@@ -98,7 +98,7 @@ def test_caddy_is_pinned_publishes_80_and_443_and_keeps_its_certificates():
     assert {"80:80", "443:443"} <= set(caddy["ports"])
     assert any(v.startswith("caddy-data:/data") for v in caddy["volumes"])  # not re-issued
     assert any(v.endswith("/etc/caddy/Caddyfile:ro") for v in caddy["volumes"])
-    assert caddy["depends_on"] == ["app"]
+    assert caddy["depends_on"]["app"]["condition"] == "service_healthy"
 
 
 def test_the_caddyfile_sends_one_trusted_address_to_the_app():

@@ -1,0 +1,13 @@
+.git
+.github
+.venv
+**/__pycache__
+**/*.pyc
+.pytest_cache
+.ruff_cache
+*.egg-info
+.env
+# Local databases and imports stay out of the build context; only the synthetic sample goes in.
+data/*
+!data/sample
+!data/sample/**

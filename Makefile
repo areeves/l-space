@@ -1,4 +1,12 @@
-.PHONY: install test lint migrate migration up up-postgres up-proxy down pull-model demo eval eval-validate
+.PHONY: lock install test lint migrate migration up up-postgres up-proxy down pull-model demo eval eval-validate
+
+# Rewrite constraints.txt: the exact versions the Docker images install. Run on Python 3.12
+# (the image's), in a clean virtual environment, after changing dependencies in pyproject.toml.
+lock:
+	rm -rf .lock-env && python3.12 -m venv .lock-env
+	.lock-env/bin/pip install -e ".[dev]"
+	(head -2 constraints.txt; .lock-env/bin/pip freeze --exclude-editable | sort -f) > constraints.new
+	mv constraints.new constraints.txt && rm -rf .lock-env
 
 install:
 	pip install -e ".[dev]"
