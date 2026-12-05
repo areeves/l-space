@@ -147,12 +147,23 @@ restart_check() {
     expect "the books are still there" "$(book_total)" 12
 }
 
+# Empty the smoke account's library (a header-only import), so a restore has something to undo:
+# without this, "the books are there after the restore" would also pass if nothing was restored.
+empty_library() {
+    head -1 data/sample/library.csv |
+        dc exec -T app l-space import /dev/stdin --allow-empty --user "$USERNAME" >/dev/null 2>&1
+}
+
+# Files cross the container boundary on stdin and stdout, never as host paths: with the Windows
+# docker.exe run from WSL, a host path such as /tmp/x is read as C:\tmp\x and `cp` and `-v` fail.
 backup_restore_check() {
     say "backup and restore"
     local out
     if [[ "$MODE" == postgres ]]; then
         dc exec -T db pg_dump -U l_space -Fc l_space >"$WORK/backup.dump" && [[ -s "$WORK/backup.dump" ]] &&
             ok "pg_dump wrote a dump" || { bad "pg_dump"; return; }
+        empty_library
+        expect "the library was emptied after the dump" "$(book_total)" 0
         dc stop app >/dev/null 2>&1
         dc exec -T db pg_restore -U l_space --no-owner --clean --if-exists -d l_space <"$WORK/backup.dump" >/dev/null 2>&1 &&
             ok "pg_restore over the live database worked" || bad "pg_restore"
@@ -163,27 +174,20 @@ backup_restore_check() {
         out=$(dc exec -T app l-space backup /tmp/smoke-backup.db 2>&1)
         [[ "$out" == *"and 12 book(s), schema revision 0006"* ]] &&
             ok "l-space backup reported 12 books at schema revision 0006" || { bad "l-space backup said: $out"; return; }
-        if out=$(dc cp app:/tmp/smoke-backup.db "$WORK/backup.db" 2>&1) && [[ -s "$WORK/backup.db" ]]; then
-            ok "the backup was copied out of the container"
-        else
-            bad "docker compose cp said: ${out:-nothing} (file in the container: $(dc exec -T app ls -l /tmp/smoke-backup.db 2>&1))"
-            # Is it only `cp`? Streaming the file out through exec shows whether the file is fine.
-            if dc exec -T app cat /tmp/smoke-backup.db >"$WORK/backup.db" 2>/dev/null && [[ -s "$WORK/backup.db" ]]; then
-                printf '        (exec cat worked, so the backup file itself is fine; continuing with that copy)\n'
-            else
-                return
-            fi
-        fi
+        dc exec -T app cat /tmp/smoke-backup.db >"$WORK/backup.db" && [[ -s "$WORK/backup.db" ]] &&
+            ok "the backup was streamed out of the container" || { bad "streaming the backup out"; return; }
         dc exec -T app rm /tmp/smoke-backup.db
         expect "the copy holds 12 books" \
             "$(python3 -c "import sqlite3,sys; print(sqlite3.connect(sys.argv[1]).execute('select count(*) from books').fetchone()[0])" "$WORK/backup.db")" 12
+        empty_library
+        expect "the library was emptied after the backup" "$(book_total)" 0
         dc stop app >/dev/null 2>&1
-        dc run --rm --no-deps -v "$WORK/backup.db:/in/backup.db:ro" app cp /in/backup.db /app/data/l-space.db >/dev/null 2>&1 &&
-            ok "the restore command ran as the app's user" || bad "restore command"
+        out=$(dc run --rm --no-deps -T app sh -c 'cat > /app/data/l-space.db' <"$WORK/backup.db" 2>&1) &&
+            ok "the restore command ran as the app's user" || bad "restore command said: $out"
         dc start app >/dev/null 2>&1
     fi
     wait_healthy && ok "healthy after the restore" || { bad "not healthy after the restore"; return; }
-    expect "the books are there after the restore" "$(book_total)" 12
+    expect "the books are back after the restore" "$(book_total)" 12
 }
 
 cleanup() {

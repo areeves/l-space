@@ -64,13 +64,16 @@ call; it is small either way). Shape:
 Acceptance: one command runs it end to end on the author's machine, and each variant passes;
 whatever it finds is fixed in step 3.
 
-**Status:** run once by the author against the base stack: 20 of 21 checks passed (build and
-`--wait`, account creation, the whole API half, non-root, healthy, Ollama's port closed, the
-clean 503, restart with data kept). The one failure was the script's own mistake: it expected
-"1 account" in the backup report, but every migrated database also has the default owner, so
-the count is 2; the check now asserts the books and the schema revision instead. Also noted:
-`HEAD /health` is a 405 (the header check now uses GET). **Still to run:** the backup and
-restore part after that fix, `MODE=postgres`, `MODE=proxy`, and `WITH_MODEL=1`.
+**Status:** run by the author on the base stack (Docker Desktop with the Windows `docker.exe`
+driven from WSL). Findings so far, all fixed: the script expected "1 account" in the backup
+report (it is 2: the default owner exists too); `HEAD /health` is a 405 (headers are now checked
+with GET); and **`docker compose cp` and `run -v` take host paths, which `docker.exe` reads as
+Windows paths, so both failed**. Files now cross the container boundary on stdin and stdout
+(`exec cat`, `run -T ... 'cat > ...' < file`), and the README's backup, restore and
+move-to-volume commands were changed to match. The same run also showed the restore check
+passing without a restore (the data was never changed), so the script now empties the library
+after the backup and asserts 0 before the restore and 12 after. **Still to run:** the base run
+with these fixes, `MODE=postgres`, `MODE=proxy`, and `WITH_MODEL=1`.
 
 ### 2. Close the open security-checklist items
 

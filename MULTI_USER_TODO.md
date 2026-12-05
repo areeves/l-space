@@ -1019,7 +1019,7 @@ Steps, in this order (the first is the risky one and everything else is packagin
    at the final name is always a good backup; it does not migrate or create a database; on
    Postgres it refuses and points at `pg_dump`. It reports accounts, books and the schema
    revision copied. In Docker the snapshot is made in the container's `/tmp` and copied out with
-   `docker compose cp`, not written into the volume it protects.
+   streamed out with `exec cat` (not `docker compose cp`, which fails with the Windows `docker.exe` from WSL), not written into the volume it protects.
 
    Tests (`tests/test_backup.py`, 12): a private, complete copy and its report; the copy opens
    as a database and re-imports; an uncommitted writer neither blocks nor leaks into the copy;
