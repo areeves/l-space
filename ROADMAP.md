@@ -64,6 +64,14 @@ call; it is small either way). Shape:
 Acceptance: one command runs it end to end on the author's machine, and each variant passes;
 whatever it finds is fixed in step 3.
 
+**Status:** drafted (`scripts/smoke.sh`, `make smoke`), not yet run against Docker: the author
+needs to run it (there is no Docker daemon where it was written). What was verified: the script
+passes `shellcheck`; its API half (login, import, paging, headers, the 503 from `/ask`, metrics,
+export) passes 13 of 13 against a local server; the account-creation snippet works; with no
+Docker daemon it fails cleanly and tears down. What was not: everything that touches compose
+(`--wait`, `cp`, `run -v`, the Postgres and proxy variants, the container checks). Expect to fix
+small things; paste the output.
+
 ### 2. Close the open security-checklist items
 
 - Audit the unticked items in `MULTI_USER_TODO.md` section 6 (CORS allowlist and secrets from
