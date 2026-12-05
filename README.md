@@ -79,8 +79,11 @@ volume `l-space-data` instead of the `./data` folder (a folder owned by you is n
 it). To keep an existing library, copy it across once, before the first `make up`:
 
 ```bash
-docker compose run --rm --no-deps -v "$PWD/data:/old:ro" app cp /old/l-space.db /app/data/
+docker compose run --rm --no-deps -T app sh -c 'cat > /app/data/l-space.db' < data/l-space.db
 ```
+
+(The file goes in on standard input rather than as a mounted folder, so it also works where Docker
+runs on another side of a boundary from your shell, such as the Windows `docker.exe` from WSL.)
 
 **HTTPS.** `make up` serves plain HTTP on port 8000: the development mode, for your own machine.
 For anything reachable by others, `make up-proxy` (`compose.proxy.yaml`) puts Caddy in front:
@@ -231,6 +234,17 @@ Books are ordered by title (code-point order), then by their public id, and the 
 position, so pages neither skip nor repeat books unless you re-import in between, and a page
 costs the same however far in it is. A cursor is opaque: one the API did not issue is a 400.
 
+### Checking a deployment
+
+`make smoke` (`scripts/smoke.sh`) builds the real stack under its own compose project (so it
+never touches your volumes), waits for the healthcheck, creates an account in the container,
+and then uses it from the outside with curl: login, import, paging, the security headers, a
+clean 503 from `/ask` with no model, a non-root container, Ollama's port closed, a restart,
+and a backup and restore round trip; then it tears everything down and exits non-zero if any
+check failed. `make smoke MODE=postgres` and `MODE=proxy` run the same checks through the
+Postgres and Caddy overlays; `WITH_MODEL=1 make smoke` also pulls the model and asks a real
+question (slow). Port 8000 must be free (stop your own stack first).
+
 ### Backups
 
 The database holds every account, password hash and library, so back it up and **practise a
@@ -249,21 +263,23 @@ l-space backup backups/l-space-$(date +%F).db
 ```
 
 In Docker the database is in the `l-space-data` volume, so snapshot inside the container (not
-into the volume, which is the thing being protected) and copy the file out:
+into the volume, which is the thing being protected) and stream the file out:
 
 ```bash
-docker compose exec app l-space backup /tmp/backup.db
-docker compose cp app:/tmp/backup.db "./l-space-$(date +%F).db"
-docker compose exec app rm /tmp/backup.db
+docker compose exec -T app l-space backup /tmp/backup.db
+docker compose exec -T app cat /tmp/backup.db > "l-space-$(date +%F).db"
+docker compose exec -T app rm /tmp/backup.db
 ```
+
+(`docker compose cp` works on a plain Linux or macOS install, but fails with the Windows
+`docker.exe` run from WSL, which reads `/tmp/...` as `C:\tmp\...`; streaming works everywhere.)
 
 To restore: stop the app, put the file in place as the app's user, start it. The app checks the
 schema on start (migrating an older backup forward):
 
 ```bash
 docker compose stop app
-docker compose run --rm --no-deps -v "$PWD/l-space-2026-12-04.db:/in/backup.db:ro" app \
-    cp /in/backup.db /app/data/l-space.db
+docker compose run --rm --no-deps -T app sh -c 'cat > /app/data/l-space.db' < l-space-2026-12-04.db
 docker compose start app
 ```
 
