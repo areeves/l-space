@@ -1,16 +1,31 @@
-# Multi-user rework (experimental)
+# Build log: the multi-user rework
 
-**Status:** Phases 0.5 to 3 are merged (data layer on SQLAlchemy Core and Alembic, tenancy,
-authentication, upload import, the model gate, cache, rate limits and metrics). Phase 4
-(account data, pagination, settings, HTTP hygiene) is merged; Phase 5 (packaging and
-deployment) is complete with its seventh step (the suite on Postgres, a Postgres compose overlay, CI, a TLS proxy overlay, the split images, Ollama unpublished, backups). `main` is still `f9b3d35`.
+> **This is the working plan and log, kept as it was written.** It shows how the project was
+> built (decisions, phases, what went wrong and was fixed), not how to use it. The front doors
+> are the [README](../README.md) and [ARCHITECTURE.md](ARCHITECTURE.md). Tense and some
+> details are from the time of writing; where this file and the code disagree, the code is right.
 
-**Branch policy:** `main` stays single-user and `multi-user` is cut from it (at `f9b3d35`,
-after PR #4). Nothing here is promised to merge. The rule: **whenever `main` moves, merge
-`main` into `multi-user` straight away** (a merge commit, never a rebase of shared history),
-so the branches cannot drift. `multi-user` is otherwise the line of development, and feature
-branches (`mu/<phase>-<n>-...`) are merged into it and deleted. The likely conflict hot spots
-are `library/store_sql.py`, `api/routes.py` and `ask/executor.py`.
+**Summary.** l-space began as a single-user command-line tool. This plan turned it into a
+multi-user service: several accounts, each with a private library, sharing one local language
+model. It was done as one small pull request per step (#5 to #46), each with tests and a mutation
+check (break the code on purpose and confirm a test fails). Phases:
+
+| Phase | What |
+| --- | --- |
+| 0.5 | Data layer on SQLAlchemy Core and Alembic (D9) |
+| 1 | Tenancy: every query scoped to one user, isolation and differential tests |
+| 2 | Authentication, admin-created accounts, upload import |
+| 3 | Gating the shared model: queue, model-output cache, rate limits, metrics |
+| 4 | Account data (export, delete), pagination, settings, HTTP hygiene |
+| 5 | Packaging: Postgres, CI on both databases, TLS proxy, split images, backups |
+| 7 | Polish: smoke test of the real stack, security audit, documentation |
+
+The checklist boxes in the old phases are not maintained after the work landed (Phases 2 and 3
+say so); the security checklist (section 6) and the definition of done (section 10) are current.
+
+**Branch policy (as written):** `main` stayed single-user while `multi-user` was the line of
+development; feature branches (`mu/<phase>-<n>-...`) merged into it. The last single-user
+version is the tag `single-user-poc`. At the end `multi-user` was merged into `main`.
 
 Tick boxes as work lands. Record decisions in section 4 as they are made.
 

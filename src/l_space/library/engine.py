@@ -1,4 +1,4 @@
-"""Database engine factory (MULTI_USER_TODO.md, phase 0.5, decision D8).
+"""Database engine factory (docs/MULTI_USER_TODO.md, phase 0.5, decision D8).
 
 SQLite runs behind a pool of one connection, so database access is serialized. That is plenty:
 each call takes milliseconds and the model is the real bottleneck. It means the rule is

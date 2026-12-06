@@ -17,9 +17,10 @@ Because the sample library is synthetic and committed, results are reproducible 
 For your own library, write a private question file (for example in `data/private/`) and pass
 `--questions` and `--library`.
 
-Next, for the recommendation phase: hand-judged "would I actually listen to this next?" cases,
-plus checks that an explanation only cites signals (narrator, series, length, category) that
-really exist on the books involved.
+Recommendations are not planned (see `ROADMAP.md`), so there are no recommendation evals.
+
+No scores are published in the project's front page because the hardware they were produced on is
+very old; the log below is the author's own record of the effect of each change.
 
 ## Results log
 
@@ -145,7 +146,7 @@ after the failing run, only the model changed. The caveats are real, though. The
 tried on the real library with natural phrasing.
 
 **The one miss is a known gap, not a routing bug.** "What's a good audiobook for a long road
-trip?" is a recommendation question, which is `unsupported` for now, but the 7B router read it
+trip?" is a recommendation question, which is `unsupported`, but the 7B router read it
 as "long books" (`list_books`, `min_minutes: 600`, `sort: longest`). The result is true to the
 library but not an honest answer to "good". It is deliberately left untuned: recommendations
 are the next phase, and when a `recommend` operation exists this question should move from the
