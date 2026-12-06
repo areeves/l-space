@@ -180,7 +180,7 @@ Each phase is meant to be one or a few reviewable PRs against `multi-user`.
 - [x] Decide D1-D9 and record them (all recorded in section 4).
 - [x] Test scaffolding: a fixture that creates two users, each with a distinct library
   (`two_users` in `tests/conftest.py`).
-- [ ] README positioning note (see section 1), drafted on this branch only. Two README sections
+- [ ] README positioning note (superseded by Phase 7 step 4's README rewrite; see section 1), drafted on this branch only. Two README sections
   are still wrong for a multi-user deployment: **Design principles** ("Local first" and "Your
   data stays yours") and **Roadmap** (its Phase 1 to 3 are the single-user product roadmap and
   clash with this plan's phase numbers).
@@ -379,7 +379,9 @@ Decisions (Phase 1):
   only the caller's data; deleting a user cascades to books and child rows; no scoped method
   can be called without a user.
 - [ ] Defense in depth (Postgres phase): row-level security on `books` keyed on a session
-  setting.
+  setting. Deliberately not done: isolation is enforced in `UserLibrary` and tested on both
+  databases; RLS would need a per-request session setting through the pool of connections.
+  Recorded as left out in `docs/ARCHITECTURE.md` (Phase 7 step 4).
 
 ### Phase 2: Authentication and import
 
@@ -1102,15 +1104,23 @@ surprise; they are listed so they are not rediscovered.
 - [x] Rate limits and quotas on login and on `/ask`.
 - [x] Passwords: argon2, throttled login, hashed and revocable session tokens; CSRF
   protection only if cookie transport is added later.
-- [ ] CORS allowlist; secrets from the environment only; no secrets in the image.
+- [x] CORS allowlist; secrets from the environment only; no secrets in the image. (Phase 7
+  step 2: `tests/test_deployment_settings.py` and `tests/test_http_hygiene.py` for CORS, which
+  defaults to none and rejects wildcards; `tests/test_data_hygiene.py` fails if the Dockerfile,
+  a compose file or `.env.example` holds a literal secret.)
 - [x] Logs contain no question text, titles or other library content. (Phase 4 item 4: the
   question line, the access log's query strings and database error parameters; the remaining
   gap is an unexpected library exception's own message in a traceback.)
-- [ ] Prompt injection: imported titles and blurbs reach the writer prompt. With correct
+- [x] Prompt injection: imported titles and blurbs reach the writer prompt. With correct
   scoping the blast radius is the user's own data, and the grounding check stays in place.
-  Re-verify that nothing from another user can enter a prompt.
+  Re-verified in Phase 7 step 2 by `tests/test_prompt_injection.py`, a hostile-title corpus
+  that fails (mutation-checked) when the grounding check, the library scoping or the cache's
+  user key is removed. Not covered: the planner prompt holds no library text today (asserted),
+  so a future change that adds some needs its own corpus entry.
 - [x] LLM cost control: queue bounds, quotas, model-output cache.
-- [ ] Account deletion removes all of a user's rows.
+- [x] Account deletion removes all of a user's rows. (`tests/test_api_account.py` counts every
+  table before and after; `tests/test_data_hygiene.py` fails when a new table lacks a cascade
+  path to `users`.)
 - [x] Ollama is not reachable from outside the compose network (Phase 5 step 6; the optional
   `compose.ollama-host.yaml` is loopback-only).
 
@@ -1165,14 +1175,17 @@ surprise; they are listed so they are not rediscovered.
 
 ## 10. Definition of done for the experiment
 
-- [ ] Two accounts can register (under the chosen signup policy), import, and ask questions
-  without ever seeing each other's data.
+- [x] Two accounts can register (under the chosen signup policy), import, and ask questions
+  without ever seeing each other's data. (`tests/test_api_isolation.py`, the differential
+  tests, and the prompt-injection cache cases.)
 - [x] Every protected route requires authentication; enforced by a test.
-- [ ] `/ask` cannot be used to exhaust the server: bounded queue, per-user limits, honest
-  errors.
+- [x] `/ask` cannot be used to exhaust the server: bounded queue, per-user limits, honest
+  errors. (`tests/test_llm_gate.py`, `tests/test_api_ask_gate.py`, `tests/test_api_ratelimit.py`.)
 - [x] A single-user database migrates to multi-user without data loss.
-- [ ] The test suite, including isolation and differential tests, is green.
-- [ ] README and deployment docs describe the multi-user mode.
+- [x] The test suite, including isolation and differential tests, is green (SQLite and
+  Postgres; CI runs both).
+- [ ] README and deployment docs describe the multi-user mode. Deployment docs do; the README
+  rewrite is Phase 7 step 4.
 
 ## Suggested order and rough size
 

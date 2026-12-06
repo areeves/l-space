@@ -75,7 +75,10 @@ passing without a restore (the data was never changed), so the script now emptie
 after the backup and asserts 0 before the restore and 12 after. `MODE=postgres` then failed at once: `COMPOSE_FILE` is split on `:` on Linux but on `;` for the Windows `docker.exe` (Cygwin), so the script now passes `-f` flags, and the README sets `COMPOSE_PATH_SEPARATOR=:` explicitly. **Result:** the base, Postgres and proxy variants and `WITH_MODEL=1` (pull the model, ask a
 real question) all pass on the author's machine. **Step 1 is done.**
 
-### 2. Close the open security-checklist items
+### 2. Close the open security-checklist items (done)
+
+Done: `tests/test_prompt_injection.py`, `tests/test_data_hygiene.py`; section 6 and 10 items ticked
+with evidence, the two still open carry notes (README rewrite, row-level security left out).
 
 - Audit the unticked items in `MULTI_USER_TODO.md` section 6 (CORS allowlist and secrets from
   the environment only; account deletion removes every row of the user; prompt injection) and
