@@ -127,13 +127,13 @@ every command in the README is run once; links resolve; no document says a featu
 
 ### 5. Merge to `main` and tag
 
-1. Tag the current `main` as `single-user` (the last single-user version, easy to find).
+1. Tag the current `main` as `single-user-poc` (the last single-user version, easy to find). Done.
 2. Merge `multi-user` into `main` with a **merge commit** (not squash) so the history and the PR
    references survive.
 3. Tag the result `v1.0.0` (optional, cheap, gives a release anchor).
-4. Update what mentions the branches: CI triggers, the README, the old plan's "main stays
-   single-user" lines; leave `multi-user` in place (or delete it after the merge, the author's
-   call).
+4. Update what mentions the branches: CI now triggers on pushes to `main` only (pull requests
+   run it too), and the build log's header says the merge happened. The `multi-user` branch is
+   deleted after the merge; the history stays in `main`.
 
 Acceptance: `main` builds, CI is green on both databases, the README quick start works from a
 fresh clone of `main`.
