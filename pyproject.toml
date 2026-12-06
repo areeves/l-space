@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "l-space"
 version = "0.1.0"
-description = "A local-first audiobook library explorer and recommendation assistant."
+description = "A local-first audiobook library explorer that answers questions grounded in your own books."
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [

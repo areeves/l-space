@@ -1,6 +1,6 @@
 # Roadmap: finishing l-space
 
-`MULTI_USER_TODO.md` records how the multi-user rework (Phases 0.5 to 5) was built. This file
+`docs/MULTI_USER_TODO.md` records how the multi-user rework (Phases 0.5 to 5) was built. This file
 is what comes after: a short, deliberate finish, and what is *not* being done and why.
 
 ## Where the project stands
@@ -24,7 +24,7 @@ The next features on the old roadmap were semantic search and recommendations. T
   that are checked against it, is already built.
 
 Other ideas considered and parked: a frontend, local edits to books (blocked by the
-import-overlay gate in `MULTI_USER_TODO.md`), publishing a hosted demo, streaming answers, a
+import-overlay gate in `docs/MULTI_USER_TODO.md`), publishing a hosted demo, streaming answers, a
 synthetic-data generator, and a model-comparison eval. Any of them can be reopened if the
 project gains users or data; none is needed to call this finished.
 
@@ -80,7 +80,7 @@ real question) all pass on the author's machine. **Step 1 is done.**
 Done: `tests/test_prompt_injection.py`, `tests/test_data_hygiene.py`; section 6 and 10 items ticked
 with evidence, the two still open carry notes (README rewrite, row-level security left out).
 
-- Audit the unticked items in `MULTI_USER_TODO.md` section 6 (CORS allowlist and secrets from
+- Audit the unticked items in `docs/MULTI_USER_TODO.md` section 6 (CORS allowlist and secrets from
   the environment only; account deletion removes every row of the user; prompt injection) and
   tick each one only with a test or a cited code path.
 - **Prompt-injection corpus**: a test set of hostile book titles and blurbs (instructions,
@@ -95,7 +95,11 @@ when the grounding check or the scoping is removed (mutation-checked).
 
 Small PRs, one per finding.
 
-### 4. README and write-up
+### 4. README and write-up (done)
+
+Done: README rewritten and the reference moved to `docs/REFERENCE.md` and `docs/DEPLOYMENT.md`,
+`docs/ARCHITECTURE.md` written, the build log moved to `docs/`. Still the author's: the demo
+recording or screenshots, which need the real model.
 
 - **README** rewritten for two readers: a hiring manager skimming for five minutes and an
   engineer reading the code. Order: what it is and what it does (a short pitch, a sample

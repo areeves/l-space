@@ -35,7 +35,7 @@ class Settings(BaseSettings):
     # It may hold a password, so it is a secret: not shown when the settings are printed.
     database_url: SecretStr | None = None
     # Seconds a request may wait for the database connection. SQLite runs behind a pool of one
-    # (MULTI_USER_TODO.md, D8), so this bounds how long one slow call can stall the others.
+    # (docs/MULTI_USER_TODO.md, D8), so this bounds how long one slow call can stall the others.
     db_pool_timeout: float = Field(30.0, gt=0)
     # Bring the database schema up to date when the app or CLI starts. Turn off where migrations
     # are run as a separate deploy step (`l-space migrate`); the app then refuses to start on

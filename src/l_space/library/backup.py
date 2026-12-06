@@ -4,7 +4,7 @@ Copying the file while the app runs can capture it half-written; ``VACUUM INTO``
 complete, self-consistent snapshot through SQLite itself, taking only a read lock. The copy is
 written under a temporary name, checked, restricted to its owner (it holds password hashes and
 session-token hashes) and only then given its final name, so a file at the final name is always
-a good backup. Postgres is backed up with ``pg_dump`` instead (see the README).
+a good backup. Postgres is backed up with ``pg_dump`` instead (see docs/DEPLOYMENT.md).
 """
 
 import os
@@ -38,7 +38,7 @@ def backup_sqlite(engine: Engine, destination: Path) -> BackupResult:
     if engine.dialect.name != "sqlite":
         raise BackupError(
             f"This command backs up SQLite only; this database is {engine.dialect.name}. "
-            "Use pg_dump (see the README)."
+            "Use pg_dump (see docs/DEPLOYMENT.md)."
         )
     source = engine.url.database
     if source in (None, "", ":memory:") or not Path(source).is_file():
