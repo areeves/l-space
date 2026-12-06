@@ -91,9 +91,11 @@ with evidence, the two still open carry notes (README rewrite, row-level securit
 Acceptance: no unticked item remains without an explicit note on why; the corpus test fails
 when the grounding check or the scoping is removed (mutation-checked).
 
-### 3. Fix what steps 1 and 2 find
+### 3. Fix what steps 1 and 2 find (done)
 
-Small PRs, one per finding.
+Small PRs, one per finding. Steps 1 and 2 found one thing worth a PR: the startup warning when the
+model is not downloaded now says to run `make pull-model`. Everything else they found was fixed
+inside step 1's own PRs, and the security audit found no defects.
 
 ### 4. README and write-up
 

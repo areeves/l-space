@@ -83,7 +83,12 @@ def start_warmup(settings, writer, router) -> threading.Thread | None:
                 provider.warm()
                 log.info("Warmed model %s", provider.model)
             except Exception as exc:  # noqa: BLE001 - any failure is only worth a warning
-                log.warning("Could not warm the model (%s: %s)", type(exc).__name__, exc)
+                log.warning(
+                    "Could not warm model %s (%s: %s). If it is not downloaded yet, run `make pull-model`.",
+                    provider.model,
+                    type(exc).__name__,
+                    exc,
+                )
 
     thread = threading.Thread(target=warm, name="model-warmup", daemon=True)
     thread.start()
