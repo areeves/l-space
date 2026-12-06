@@ -54,9 +54,9 @@ def test_one_failing_database_does_not_hide_the_other(workflow):
     assert workflow["jobs"]["test"]["strategy"]["fail-fast"] is False
 
 
-def test_it_runs_on_pushes_to_the_long_lived_branches_and_on_pull_requests(workflow):
+def test_it_runs_on_pushes_to_main_and_on_pull_requests(workflow):
     on = workflow.get(True, workflow.get("on"))  # YAML reads a bare `on` as the boolean True
-    assert set(on["push"]["branches"]) == {"main", "multi-user"}
+    assert set(on["push"]["branches"]) == {"main"}
     assert "pull_request" in on
 
 

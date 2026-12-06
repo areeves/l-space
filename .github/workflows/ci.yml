@@ -5,7 +5,7 @@ name: ci
 
 on:
   push:
-    branches: [main, multi-user]
+    branches: [main]
   pull_request:
 
 permissions:
