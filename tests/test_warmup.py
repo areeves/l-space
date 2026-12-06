@@ -48,6 +48,7 @@ def test_a_failing_warm_up_is_logged_and_never_raises(caplog):
         start_warmup(settings(), broken, fine).join(5)
     assert fine.warmed == 1  # the failure of one does not stop the other
     assert "model not pulled" in caplog.text and "a" in caplog.text
+    assert "make pull-model" in caplog.text
 
 
 # --- through the app -------------------------------------------------------------------------
