@@ -3,18 +3,20 @@ from fastapi.testclient import TestClient
 
 from conftest import SAMPLE
 from fakes import FakeProvider
-from l_space.api.routes import get_provider, get_store
+from l_space.api.routes import get_library, get_provider, get_store
 from l_space.ingestion.loaders import load_ale_csv
-from l_space.library.store_sqlite import SqliteLibraryStore
+from l_space.library.store_sql import SqlLibraryStore
 from l_space.main import create_app
+from stores import new_library
 
 
 def client_for(provider, with_books=True) -> TestClient:
-    store = SqliteLibraryStore(":memory:")
+    store = new_library(":memory:")
     if with_books:
-        store.replace_all(load_ale_csv(SAMPLE))
+        store.import_books(load_ale_csv(SAMPLE))
     app = create_app()
-    app.dependency_overrides[get_store] = lambda: store
+    app.dependency_overrides[get_library] = lambda: store
+    app.dependency_overrides[get_store] = lambda: SqlLibraryStore(store.engine)  # quota
     app.dependency_overrides[get_provider] = lambda: provider
     return TestClient(app)
 
@@ -40,6 +42,8 @@ def test_ask_on_empty_library_is_a_conflict():
 
 def test_ask_reports_unreachable_model_as_503():
     class Down:
+        model = "down"
+
         def generate(self, prompt, system=None, schema=None, max_tokens=None):
             raise httpx2.ConnectError("refused")
 

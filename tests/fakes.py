@@ -7,7 +7,8 @@ class FakeProvider:
     """Replies to plan requests (schema given) from ``plans`` in order, and to writing requests
     with ``text``. Records every call so tests can check what was (not) sent."""
 
-    def __init__(self, plans: list[str] | str, text: str = "") -> None:
+    def __init__(self, plans: list[str] | str, text: str = "", model: str = "fake") -> None:
+        self.model = model
         self.plans = [plans] if isinstance(plans, str) else list(plans)
         self.text = text
         self.plan_calls: list[str] = []

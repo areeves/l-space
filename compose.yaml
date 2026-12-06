@@ -1,28 +1,47 @@
 services:
   app:
-    build: .
+    build:
+      context: .
+      target: runtime
     ports:
       - "8000:8000"
     environment:
       L_SPACE_DB_PATH: /app/data/l-space.db
+      # The app brings the schema up to date on start. Set to "false" to run `l-space migrate`
+      # as a separate deploy step instead.
+      L_SPACE_AUTO_MIGRATE: ${L_SPACE_AUTO_MIGRATE:-true}
       L_SPACE_OLLAMA_URL: http://ollama:11434
       L_SPACE_OLLAMA_MODEL: ${L_SPACE_OLLAMA_MODEL:-llama3.2}
       L_SPACE_OLLAMA_ROUTER_MODEL: ${L_SPACE_OLLAMA_ROUTER_MODEL:-}
+      # The gate in front of the model: slots, queue length and longest wait (see the README)
+      L_SPACE_LLM_PARALLELISM: ${L_SPACE_LLM_PARALLELISM:-1}
+      L_SPACE_LLM_QUEUE_DEPTH: ${L_SPACE_LLM_QUEUE_DEPTH:-3}
+      L_SPACE_LLM_MAX_WAIT_SECONDS: ${L_SPACE_LLM_MAX_WAIT_SECONDS:-60}
+      # Query plans and written drafts kept in memory, this many of each (0: none)
+      L_SPACE_LLM_CACHE_SIZE: ${L_SPACE_LLM_CACHE_SIZE:-1000}
+      # Limits per account on questions: burst, refill seconds, daily quota (see the README)
+      L_SPACE_ASK_BURST: ${L_SPACE_ASK_BURST:-5}
+      L_SPACE_ASK_REFILL_SECONDS: ${L_SPACE_ASK_REFILL_SECONDS:-12}
+      L_SPACE_ASK_DAILY_QUOTA: ${L_SPACE_ASK_DAILY_QUOTA:-200}
     volumes:
-      - ./data:/app/data
+      # A named volume, not ./data: the app runs as a non-root user, who could not write to a
+      # folder owned by yours. (To bring an existing ./data/l-space.db across, see the README.)
+      - l-space-data:/app/data
     depends_on:
       - ollama
 
   # Local model server. Pull a model once with: make pull-model
   ollama:
-    image: ollama/ollama:latest
+    image: ollama/ollama:0.40.16
     environment:
       # Keep both the router and writer models in memory so questions don't reload them.
       OLLAMA_MAX_LOADED_MODELS: 2
-    ports:
-      - "11434:11434"
+    # No ports: only the app, on this compose network, can reach the model server (it has no
+    # authentication of its own). To run `make eval` or `l-space ask` from the host, add
+    # compose.ollama-host.yaml, which publishes it on the host's loopback only.
     volumes:
       - ollama-models:/root/.ollama
 
 volumes:
+  l-space-data:
   ollama-models:

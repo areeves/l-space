@@ -1,0 +1,11 @@
+# Optional, for development: reach Ollama from the host (`make eval`, `l-space ask` outside
+# Docker) at http://localhost:11434. Add it to the base file:
+#
+#   docker compose -f compose.yaml -f compose.ollama-host.yaml up
+#
+# It binds the host's loopback address only, so other machines on your network still cannot
+# reach it (Ollama has no authentication). Do not use it on a server; do not change 127.0.0.1.
+services:
+  ollama:
+    ports:
+      - "127.0.0.1:11434:11434"
