@@ -20,3 +20,7 @@ data/*.sqlite*
 # Local eval output
 evals/results*.json
 .lock-env
+
+# Demo recording (scripts/demo)
+/demo/
+/node_modules/
