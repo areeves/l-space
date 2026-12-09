@@ -10,6 +10,12 @@ and serves several accounts from one deployment, each with a private library.
 > books they hold. This is an unofficial fan project and is not affiliated with or endorsed
 > by Terry Pratchett's estate or publishers.
 
+
+
+https://github.com/user-attachments/assets/76742906-000e-4eef-ad27-e42ab735d049
+
+
+
 ## What it does
 
 ```text
