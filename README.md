@@ -13,7 +13,9 @@ and serves several accounts from one deployment, each with a private library.
 https://github.com/user-attachments/assets/76742906-000e-4eef-ad27-e42ab735d049
 
 *A short tour through Swagger UI: log in, an exact query, then a question in plain English
-and its checked answer. Recorded by [scripts/demo/record.mjs](scripts/demo/record.mjs).*
+and its checked answer. Recorded by [scripts/demo/record.mjs](scripts/demo/record.mjs) against the
+real local model; the question had been asked once beforehand, so the model's part came from the
+cache and the answer appears at once.*
 
 ## What it does
 

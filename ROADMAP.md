@@ -101,7 +101,7 @@ inside step 1's own PRs, and the security audit found no defects.
 
 Done: README rewritten and the reference moved to `docs/REFERENCE.md` and `docs/DEPLOYMENT.md`,
 `docs/ARCHITECTURE.md` written, the build log moved to `docs/`. The demo video, recorded by the
-author with `scripts/demo/record.mjs` (#50), is at the top of the README.
+author with `scripts/demo/record.mjs` (#50) against the real model, is at the top of the README.
 
 - **README** rewritten for two readers: a hiring manager skimming for five minutes and an
   engineer reading the code. Order: what it is and what it does (a short pitch, a sample
