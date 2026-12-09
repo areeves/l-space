@@ -100,8 +100,8 @@ inside step 1's own PRs, and the security audit found no defects.
 ### 4. README and write-up (done)
 
 Done: README rewritten and the reference moved to `docs/REFERENCE.md` and `docs/DEPLOYMENT.md`,
-`docs/ARCHITECTURE.md` written, the build log moved to `docs/`. Still the author's: the demo
-recording or screenshots, which need the real model.
+`docs/ARCHITECTURE.md` written, the build log moved to `docs/`. The demo video, recorded by the
+author with `scripts/demo/record.mjs` (#50), is at the top of the README.
 
 - **README** rewritten for two readers: a hiring manager skimming for five minutes and an
   engineer reading the code. Order: what it is and what it does (a short pitch, a sample
@@ -117,15 +117,17 @@ recording or screenshots, which need the real model.
   implemented with Claude (Anthropic's model) writing the code and docs under review, as the
   commit trailers show; what the author decided and what was delegated, in a few sentences, in
   the README and `docs/ARCHITECTURE.md`.
-- A recording or screenshots of `l-space ask` (and the Swagger UI), made by the author since it
-  needs the real model.
+- A recording of the Swagger UI, made by the author since it needs the real model. Done as a
+  scripted video (`scripts/demo/`), so it can be re-recorded after any change to the API.
 - A note in the README that the evals exist and why numbers are not published.
 
 Acceptance: a reader who has never seen the repo can run the demo from the README alone;
 every command in the README is run once; links resolve; no document says a feature is
 "next" that is not planned.
 
-### 5. Merge to `main` and tag
+### 5. Merge to `main` and tag (done)
+
+Done: `multi-user` merged into `main` with a merge commit (#49) and tagged `v1.0.0`.
 
 1. Tag the current `main` as `single-user-poc` (the last single-user version, easy to find). Done.
 2. Merge `multi-user` into `main` with a **merge commit** (not squash) so the history and the PR

@@ -10,11 +10,10 @@ and serves several accounts from one deployment, each with a private library.
 > books they hold. This is an unofficial fan project and is not affiliated with or endorsed
 > by Terry Pratchett's estate or publishers.
 
-
-
 https://github.com/user-attachments/assets/76742906-000e-4eef-ad27-e42ab735d049
 
-
+*A short tour through Swagger UI: log in, an exact query, then a question in plain English
+and its checked answer. Recorded by [scripts/demo/record.mjs](scripts/demo/record.mjs).*
 
 ## What it does
 
@@ -124,3 +123,4 @@ unedited build log, kept because it shows the process.
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): design decisions and trade-offs
 - [docs/MULTI_USER_TODO.md](docs/MULTI_USER_TODO.md): the build log
 - [ROADMAP.md](ROADMAP.md): what finishing meant, and what is not being done
+- [scripts/demo/README.md](scripts/demo/README.md): re-recording the demo video
